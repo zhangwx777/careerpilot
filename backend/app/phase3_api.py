@@ -29,6 +29,7 @@ from app.parsing import NoticeParseError
 from app.schemas import ApplicationRead
 from app.phase3_schemas import (
     DashboardFeedItem,
+    DashboardRecommendation,
     DashboardRead,
     ParseConfirmation,
     NoticeApplicationCreate,
@@ -42,7 +43,7 @@ from app.phase3_schemas import (
     TimelineStatusTransition,
     NodeStatus,
 )
-from app.timeline import alert_types, conflict_map, sync_application_stage
+from app.timeline import alert_types, conflict_map, sync_application_stage, update_timeline_node
 
 router = APIRouter(prefix="/api")
 DbSession = Annotated[Session, Depends(get_db)]
@@ -398,6 +399,7 @@ def _timeline_read(
 @router.get("/timeline", response_model=TimelinePage)
 def list_timeline(
     db: DbSession,
+    application_id: int | None = Query(default=None, gt=0),
     page: Page = 1,
     page_size: PageSize = 20,
     start_at: datetime | None = Query(default=None, alias="start"),
@@ -410,6 +412,8 @@ def list_timeline(
         else_=TimelineNode.scheduled_at,
     )
     filters = []
+    if application_id is not None:
+        filters.append(TimelineNode.application_id == application_id)
     if start_at is not None:
         filters.append(timeline_date >= start_at)
     if end_at is not None:
@@ -475,7 +479,11 @@ def get_dashboard(db: DbSession):
                 .joinedload(Application.position)
                 .joinedload(Position.company)
             )
-            .where(TimelineNode.status == "待处理")
+            .where(
+                TimelineNode.status == "待处理",
+                ~select(PreparationTask.id)
+                .where(PreparationTask.timeline_node_id == TimelineNode.id).exists(),
+            )
             .order_by(
                 timeline_date.asc().nulls_last(), TimelineNode.id.asc()
             )
@@ -494,7 +502,7 @@ def get_dashboard(db: DbSession):
             )
             .where(
                 PreparationTask.status == "待处理",
-                PreparationTask.deferred_until.is_(None),
+                (PreparationTask.deferred_until.is_(None)) | (PreparationTask.deferred_until <= now),
             )
             .order_by(
                 PreparationTask.priority.asc(),
@@ -534,18 +542,42 @@ def get_dashboard(db: DbSession):
             scheduled_at=read.ends_at if read.time_mode == "截止窗口" else read.scheduled_at,
             alert_types=read.alert_types,
         )
-        for read in sorted(
-            reads,
-            key=lambda item: (
-                0 if "逾期" in item.alert_types else 1,
-                item.scheduled_at or datetime.max.replace(tzinfo=timezone.utc),
-                item.id,
-            ),
-        )
+        for read in reads
     ]
+    feed = preparation_feed + timeline_feed
+
+    def recommendation_key(item: DashboardFeedItem):
+        urgent = item.kind == "timeline" and any(
+            alert in item.alert_types for alert in ("冲突", "逾期", "临期")
+        )
+        when = item.scheduled_at
+        if when is not None and when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return (
+            0 if urgent else 1, when or datetime.max.replace(tzinfo=timezone.utc),
+            item.priority or 4, item.kind, item.id,
+        )
+
+    def reason(item: DashboardFeedItem):
+        if item.kind == "timeline":
+            for alert, code, label in (
+                ("冲突", "conflict", "招聘安排存在时间冲突"),
+                ("逾期", "overdue", "招聘事项已逾期"),
+                ("临期", "due", "招聘事项即将到期"),
+            ):
+                if alert in item.alert_types:
+                    return {"code": code, "label": label}
+        if item.scheduled_at is not None:
+            return {"code": "scheduled", "label": "按安排时间优先处理"}
+        return {"code": "unscheduled", "label": "尚未安排时间，请确认下一步"}
+
     return DashboardRead(
         pipeline=pipeline,
-        feed=preparation_feed + timeline_feed,
+        feed=feed,
+        recommendations=[
+            DashboardRecommendation(**item.model_dump(), reason=reason(item))
+            for item in sorted(feed, key=recommendation_key)[:3]
+        ],
     )
 
 
@@ -564,10 +596,12 @@ def update_timeline_status(
     )
     if node is None:
         raise HTTPException(status_code=404, detail="时间线节点不存在")
+    db.scalar(select(Application).where(Application.id == node.application_id).with_for_update(key_share=True).execution_options(populate_existing=True))
     linked = db.scalar(select(PreparationTask).where(PreparationTask.timeline_node_id == node.id).with_for_update())
+    db.refresh(node, with_for_update={"of": TimelineNode})
     if linked is not None:
-        transition_task(db, linked, {"待处理": "待处理", "已完成": "已完成", "已取消": "已跳过", "已错过": "已跳过"}[payload.status])
-    node.status = payload.status
+        transition_task(db, linked, {"待处理": "待处理", "已完成": "已完成", "已取消": "已跳过", "已错过": "已跳过"}[payload.status], sync_timeline=False)
+    update_timeline_node(node, status=payload.status)
     sync_application_stage(db, node)
     if node.node_type in INTERVIEW_NODE_TYPES:
         sync_intel_reminder_for_application(db, node.application_id)

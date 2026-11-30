@@ -162,10 +162,24 @@ class Application(Base):
     )
 
 
+class ApplicationStageChange(Base):
+    __tablename__ = "application_stage_change"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("application.id", ondelete="CASCADE"), index=True)
+    from_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    to_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    source: Mapped[str] = mapped_column(String(30), nullable=False)
+    timeline_node_id: Mapped[int | None] = mapped_column(ForeignKey("timeline_node.id", ondelete="SET NULL"))
+    reconciliation_token: Mapped[str | None] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class TimelineNode(Base):
     __tablename__ = "timeline_node"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     application_id: Mapped[int] = mapped_column(
         ForeignKey("application.id", ondelete="CASCADE"), nullable=False
     )
@@ -370,6 +384,8 @@ class PlannerSession(Base):
     resume_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
     jd_snapshot: Mapped[str] = mapped_column(Text, nullable=False)
     intel_snapshot: Mapped[list] = mapped_column(PortableJSON, default=list)
+    position_id_snapshot: Mapped[int | None] = mapped_column(Integer)
+    practice_snapshot: Mapped[list] = mapped_column(PortableJSON, default=list, nullable=False)
     available_windows: Mapped[list] = mapped_column(PortableJSON, nullable=False)
     draft_payload: Mapped[dict | None] = mapped_column(PortableJSON)
     status: Mapped[str] = mapped_column(
@@ -401,6 +417,8 @@ class PreparationTask(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    __mapper_args__ = {"version_id_col": revision}
     planner_session_id: Mapped[int] = mapped_column(
         ForeignKey("planner_session.id", ondelete="CASCADE"), nullable=False
     )
@@ -423,6 +441,9 @@ class PreparationTask(Base):
     answer_payload: Mapped[dict | None] = mapped_column(PortableJSON)
     user_answer: Mapped[str | None] = mapped_column(Text)
     feedback_payload: Mapped[dict | None] = mapped_column(PortableJSON)
+    feedback_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    feedback_answer_snapshot: Mapped[str | None] = mapped_column(Text)
+    feedback_question_snapshot: Mapped[str | None] = mapped_column(Text)
     practice_status: Mapped[str] = mapped_column(String(20), default="idle", nullable=False)
     practice_error: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(
@@ -468,3 +489,36 @@ class ReportedSource(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     briefing: Mapped["DailyBriefing"] = relationship(back_populates="reported_sources")
+
+
+class FollowupGoal(Base):
+    __tablename__ = "followup_goal"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("application.id", ondelete="CASCADE"), index=True)
+    timeline_node_id: Mapped[int] = mapped_column(ForeignKey("timeline_node.id", ondelete="CASCADE"), unique=True)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    last_auto_date: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class FollowupCheck(Base):
+    __tablename__ = "followup_check"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    goal_id: Mapped[int] = mapped_column(ForeignKey("followup_goal.id", ondelete="CASCADE"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="生成中")
+    provider: Mapped[str] = mapped_column(String(50))
+    llm_snapshot: Mapped[str | None] = mapped_column(Text)
+    queue_task_id: Mapped[str | None] = mapped_column(String(200))
+    input_snapshot: Mapped[dict] = mapped_column(PortableJSON, default=dict)
+    business_version: Mapped[str] = mapped_column(String(64))
+    goal_revision: Mapped[int] = mapped_column(Integer)
+    suggestions: Mapped[list] = mapped_column(PortableJSON, default=list)
+    sources: Mapped[list] = mapped_column(PortableJSON, default=list)
+    execution_result: Mapped[dict | None] = mapped_column(PortableJSON)
+    message: Mapped[str | None] = mapped_column(Text)
+    duplicate_of: Mapped[int | None] = mapped_column(Integer)
+    agent_run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_run.id", ondelete="SET NULL"))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
