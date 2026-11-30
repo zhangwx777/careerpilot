@@ -46,6 +46,17 @@ jobs:
           ./packaging/build.ps1 -AppOnly
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./packaging/verify-upgrade.ps1 -BaselineInstaller "$env:RUNNER_TEMP/baseline/CareerPilotSetup.exe" -CandidateInstaller "$pwd/dist/CareerPilotSetup.exe" -TestRoot "$env:RUNNER_TEMP/careerpilot-upgrade-acceptance"
+      - name: Save verified installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            dist/CareerPilotSetup.exe
+            dist/update-manifest.json
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
