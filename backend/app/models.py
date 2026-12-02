@@ -48,7 +48,10 @@ INTEL_SESSION_STATUS = ("聚合中", "待裁决", "已完成", "已丢弃", "失
 PLANNER_SESSION_STATUS = ("生成中", "待确认", "已确认", "已完成", "已丢弃", "失败")
 
 PREPARATION_TASK_STATUS = ("待处理", "已完成", "已跳过")
-LLM_PROVIDER_NAMES = ("openai", "anthropic", "deepseek", "qwen")
+# 按 API 格式区分，而非厂商。绝大多数模型都走这三种格式之一：
+# OpenAI Chat Completions（含 DeepSeek/Qwen 等兼容网关）、OpenAI Responses、
+# Anthropic Messages。连接参数（key/model/base_url）仍来自网页数据库。
+LLM_PROVIDER_NAMES = ("openai-chat", "openai-responses", "anthropic")
 LLM_VALIDATION_STATUS = ("未验证", "已验证", "验证失败")
 
 
@@ -240,7 +243,7 @@ class InterviewIntel(Base):
     title: Mapped[str] = mapped_column(String(200), nullable=False, default="未命名面经")
     round_type: Mapped[str] = mapped_column(String(20), nullable=False, default="未注明")
     # 仅用于历史材料记录的 ORM 默认值；实际任务 provider 必须来自网页配置。
-    provider: Mapped[str] = mapped_column(String(50), nullable=False, default="qwen")
+    provider: Mapped[str] = mapped_column(String(50), nullable=False, default="openai-chat")
     payload: Mapped[dict] = mapped_column(PortableJSON, nullable=False)
     confidence: Mapped[float | None] = mapped_column()
     sources: Mapped[list] = mapped_column(PortableJSON, default=list)

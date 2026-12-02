@@ -1,5 +1,5 @@
 import { ArrowClockwise, Brain, Check, CopySimple, ImageSquare, LinkSimple, PaperPlaneTilt, Sparkle, Trash } from "@phosphor-icons/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -8,7 +8,7 @@ import { allPages } from "../requests";
 import { useRequestScope } from "../hooks/useRequestScope";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ContextBar, StatusBadge } from "../components/DesignPrimitives";
-import { clearDraft, loadDraft, loadSessionId, saveDraft, saveSessionId } from "../drafts";
+import { clearDraft, intelContextDraftsKey, loadDraft, loadSessionId, saveDraft, saveSessionId } from "../drafts";
 import { formatDateTime } from "../format";
 import { usePolling } from "../hooks/usePolling";
 import { groupChatMessages } from "../chat";
@@ -25,8 +25,22 @@ type IntelDraft = { applicationId: number; roundType: IntelRoundType | ""; paste
 type IntelImageAttachment = { file: File; previewUrl: string };
 type Confirmation = { title: string; description: string; confirmLabel: string; onConfirm: () => void };
 
-function loadIntelDraft(): IntelDraft {
-  return loadDraft<IntelDraft>(window.localStorage, intelDraftKey, { applicationId: 0, roundType: "", paste: "", imageTexts: [] });
+const emptyIntelDraft: IntelDraft = { applicationId: 0, roundType: "", paste: "", imageTexts: [] };
+
+function loadIntelDraft(applicationContext: number | null): IntelDraft {
+  const stored = loadDraft(window.localStorage, intelDraftKey, emptyIntelDraft);
+  if (!applicationContext) return stored;
+  const drafts = loadDraft<Record<number, IntelDraft>>(window.localStorage, intelContextDraftsKey, {});
+  return drafts[applicationContext] ?? (
+    stored.applicationId === applicationContext ? stored : { ...emptyIntelDraft, applicationId: applicationContext }
+  );
+}
+
+function intelPath(applicationContext: number | null, sessionId: number | null, tab?: IntelTab) {
+  const params = new URLSearchParams();
+  if (applicationContext) params.set("application_id", String(applicationContext));
+  if (tab) params.set("tab", tab);
+  return `/intel${sessionId ? `/${sessionId}` : ""}${params.size ? `?${params}` : ""}`;
 }
 
 function applicationLabel(application: Application) {
@@ -64,13 +78,21 @@ type ChatTurn = { user: IntelChatMessage | null; assistant: IntelChatMessage | n
 
 
 export function IntelPage() {
+  const [params] = useSearchParams();
+  const requested = Number(params.get("application_id"));
+  const applicationContext = Number.isSafeInteger(requested) && requested > 0 ? requested : null;
+  return <IntelWorkspace key={applicationContext ?? "default"} applicationContext={applicationContext} />;
+}
+
+function IntelWorkspace({ applicationContext }: { applicationContext: number | null }) {
   const { id } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const sessionId = id ? Number(id) : null;
-  const draft = useMemo(loadIntelDraft, []);
+  const [draft] = useState(() => loadIntelDraft(applicationContext));
   const [applications, setApplications] = useState<Application[]>([]);
-  const [applicationId, setApplicationId] = useState(draft.applicationId);
+  const [draftApplicationId, setApplicationId] = useState(draft.applicationId);
+  const applicationId = applicationContext ?? draftApplicationId;
   const [roundType, setRoundType] = useState<IntelRoundType | "">(draft.roundType);
   const [paste, setPaste] = useState(draft.paste);
   const [imageTexts, setImageTexts] = useState(draft.imageTexts);
@@ -130,8 +152,32 @@ export function IntelPage() {
   }, []);
 
   useEffect(() => { let cancelled = false; allPages((page) => api.applications.list({ page, page_size: 100 })).then((result) => { if (!cancelled) setApplications(result); }).catch((reason: Error) => { if (!cancelled) setError(reason.message); }); api.search.get().then((result) => { if (!cancelled) setSearchConfigured(result.configured); }).catch(() => undefined); return () => { cancelled = true; }; }, []);
-  useEffect(() => { saveDraft(window.localStorage, intelDraftKey, { applicationId, roundType, paste, imageTexts }); }, [applicationId, roundType, paste, imageTexts]);
-  useEffect(() => { if (sessionId) return; const active = loadSessionId(window.localStorage, activeIntelSessionKey); if (active) { navigate(`/intel/${active}`, { replace: true }); return; } api.intel.sessions().then((items) => { if (items[0]) navigate(`/intel/${items[0].id}`, { replace: true }); }).catch(() => undefined); }, [navigate, sessionId]);
+  useEffect(() => {
+    const next = { applicationId, roundType, paste, imageTexts };
+    if (!applicationContext) {
+      saveDraft(window.localStorage, intelDraftKey, next);
+      return;
+    }
+    const drafts = loadDraft<Record<number, IntelDraft>>(window.localStorage, intelContextDraftsKey, {});
+    saveDraft(window.localStorage, intelContextDraftsKey, { ...drafts, [applicationContext]: next });
+  }, [applicationContext, applicationId, roundType, paste, imageTexts]);
+
+  useEffect(() => {
+    if (sessionId) return;
+    setSession(null);
+    const active = loadSessionId(window.localStorage, activeIntelSessionKey);
+    if (!applicationContext && active) {
+      navigate(intelPath(null, active), { replace: true });
+      return;
+    }
+    let cancelled = false;
+    api.intel.sessions().then((items) => {
+      if (cancelled) return;
+      const resumable = items.find((item) => !applicationContext || item.application_id === applicationContext);
+      if (resumable) navigate(intelPath(applicationContext, resumable.id), { replace: true });
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [applicationContext, navigate, sessionId]);
   useEffect(() => {
     if (!applicationId) {
       setDossier(null);
@@ -184,22 +230,28 @@ export function IntelPage() {
     api.intel.session(sessionId)
       .then((value) => {
         if (cancelled) return;
+        if (applicationContext && applicationContext !== value.application_id) {
+          navigate(intelPath(applicationContext, null, "input"), { replace: true });
+          return;
+        }
         if (value.status === "已丢弃") {
-          clearDraft(window.localStorage, activeIntelSessionKey);
+          if (!applicationContext) clearDraft(window.localStorage, activeIntelSessionKey);
           setSession(null);
-          navigate("/intel?tab=input", { replace: true });
+          navigate(intelPath(applicationContext, null, "input"), { replace: true });
           return;
         }
         setSession(value);
         setChat([]);
-        setApplicationId(value.application_id);
-        setRoundType(value.round_type);
-        if (value.status === "聚合中" || value.status === "待裁决") saveSessionId(window.localStorage, activeIntelSessionKey, value.id);
-        else clearDraft(window.localStorage, activeIntelSessionKey);
+        if (!applicationContext) setApplicationId(value.application_id);
+        setRoundType((current) => applicationContext && current ? current : value.round_type);
+        if (!applicationContext) {
+          if (value.status === "聚合中" || value.status === "待裁决") saveSessionId(window.localStorage, activeIntelSessionKey, value.id);
+          else clearDraft(window.localStorage, activeIntelSessionKey);
+        }
       })
       .catch((reason: Error) => { if (!cancelled) setError(reason.message); });
     return () => { cancelled = true; };
-  }, [navigate, sessionId]);
+  }, [applicationContext, navigate, sessionId]);
   usePolling({
     resourceKey: sessionId,
     enabled: Boolean(sessionId && (session?.status === "聚合中" || session?.status === "待裁决")),
@@ -210,16 +262,18 @@ export function IntelPage() {
       const value = await api.intel.session(sessionId, signal);
       if (signal.aborted) return;
       if (value.status === "已丢弃") {
-        clearDraft(window.localStorage, activeIntelSessionKey);
+        if (!applicationContext) clearDraft(window.localStorage, activeIntelSessionKey);
         setSession(null);
-        navigate("/intel?tab=input", { replace: true });
+        navigate(intelPath(applicationContext, null, "input"), { replace: true });
         return;
       }
       setSession(value);
-      setApplicationId(value.application_id);
-      setRoundType(value.round_type);
-      if (value.status === "聚合中" || value.status === "待裁决") saveSessionId(window.localStorage, activeIntelSessionKey, value.id);
-      else clearDraft(window.localStorage, activeIntelSessionKey);
+      if (!applicationContext) setApplicationId(value.application_id);
+      setRoundType((current) => applicationContext && current ? current : value.round_type);
+      if (!applicationContext) {
+        if (value.status === "聚合中" || value.status === "待裁决") saveSessionId(window.localStorage, activeIntelSessionKey, value.id);
+        else clearDraft(window.localStorage, activeIntelSessionKey);
+      }
     },
     onError: (reason) => setError(reason instanceof Error ? reason.message : "面经状态读取失败"),
   });
@@ -276,11 +330,21 @@ export function IntelPage() {
     if (imageFiles.length && !imagesRecognized) { setError("请先点击“识别截图”，确认识别结果后再开始分析"); return; }
     if (!paste.trim() && !imageTexts.some((item) => item.text.trim()) && !searchConfigured) { setError("请粘贴面经或识别截图，或先在模型设置中配置公开检索 Key"); return; }
     setLoading(true); setError("");
-    try { const created = await api.intel.create({ application_id: applicationId, round_type: roundType, user_paste: paste.trim() || null, image_texts: imageTexts.filter((item) => item.text.trim()) }); if (!isCurrent()) return; setSession(created); saveSessionId(window.localStorage, activeIntelSessionKey, created.id); navigate(`/intel/${created.id}?tab=input`, { replace: true }); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "聚合失败"); } finally { if (isCurrent()) setLoading(false); }
+    try {
+      const created = await api.intel.create({ application_id: applicationId, round_type: roundType, user_paste: paste.trim() || null, image_texts: imageTexts.filter((item) => item.text.trim()) });
+      if (!isCurrent()) return;
+      setSession(created);
+      if (!applicationContext) saveSessionId(window.localStorage, activeIntelSessionKey, created.id);
+      navigate(intelPath(applicationContext, created.id, "input"), { replace: true });
+    } catch (reason) {
+      if (isCurrent()) setError(reason instanceof Error ? reason.message : "聚合失败");
+    } finally {
+      if (isCurrent()) setLoading(false);
+    }
   }
-  async function resolve() { const isCurrent = captureRequest(); if (!session || (session.conflicts ?? []).some((item) => !choices[item.field])) { setError("请为每项冲突选择一个候选结论"); return; } setLoading(true); setError(""); try { const done = await api.intel.resolve(session.id, choices); if (!isCurrent()) return; clearDraft(window.localStorage, activeIntelSessionKey); setSession(done); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "裁决失败"); } finally { if (isCurrent()) setLoading(false); } }
-  async function discard() { const isCurrent = captureRequest(); if (!session) return; setLoading(true); setError(""); try { await api.intel.discard(session.id); if (!isCurrent()) return; clearDraft(window.localStorage, activeIntelSessionKey); setSession(null); navigate("/intel?tab=input", { replace: true }); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "舍弃失败"); } finally { if (isCurrent()) setLoading(false); } }
-  async function retrySession() { const isCurrent = captureRequest(); if (!session) return; setLoading(true); setError(""); try { const next = await api.intel.retry(session.id); if (!isCurrent()) return; setSession(next); saveSessionId(window.localStorage, activeIntelSessionKey, next.id); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "重试失败"); } finally { if (isCurrent()) setLoading(false); } }
+  async function resolve() { const isCurrent = captureRequest(); if (!session || (session.conflicts ?? []).some((item) => !choices[item.field])) { setError("请为每项冲突选择一个候选结论"); return; } setLoading(true); setError(""); try { const done = await api.intel.resolve(session.id, choices); if (!isCurrent()) return; if (!applicationContext) clearDraft(window.localStorage, activeIntelSessionKey); setSession(done); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "裁决失败"); } finally { if (isCurrent()) setLoading(false); } }
+  async function discard() { const isCurrent = captureRequest(); if (!session) return; setLoading(true); setError(""); try { await api.intel.discard(session.id); if (!isCurrent()) return; if (!applicationContext) clearDraft(window.localStorage, activeIntelSessionKey); setSession(null); navigate(intelPath(applicationContext, null, "input"), { replace: true }); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "舍弃失败"); } finally { if (isCurrent()) setLoading(false); } }
+  async function retrySession() { const isCurrent = captureRequest(); if (!session) return; setLoading(true); setError(""); try { const next = await api.intel.retry(session.id); if (!isCurrent()) return; setSession(next); if (!applicationContext) saveSessionId(window.localStorage, activeIntelSessionKey, next.id); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "重试失败"); } finally { if (isCurrent()) setLoading(false); } }
   async function rebuildInsight() { const isCurrent = captureRequest(); if (!applicationId) return; setLoading(true); setError(""); try { const next = await api.intel.rebuildDossier({ application_id: applicationId }); if (!isCurrent()) return; setDossier(next); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "洞察生成失败"); } finally { if (isCurrent()) setLoading(false); } }
   async function deleteMaterial(item: InterviewIntel) { const isCurrent = captureRequest(); setLoading(true); setError(""); try { await api.intel.deleteMaterial(item.id); if (!isCurrent()) return; setInsightVersion((current) => current + 1); } catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "删除失败"); } finally { if (isCurrent()) setLoading(false); } }
   function askDiscard() { setConfirmation({ title: "舍弃此次面经分析？", description: "舍弃后不会写入岗位资料库。", confirmLabel: "舍弃此次分析", onConfirm: () => { setConfirmation(null); void discard(); } }); }
@@ -332,6 +396,14 @@ export function IntelPage() {
 
   const isRunning = session?.status === "聚合中";
   const selectedApplication = applications.find((item) => item.id === applicationId);
+  function chooseApplication(next: number) {
+    if (applicationContext) {
+      navigate(intelPath(next, null, activeTab));
+    } else {
+      setChat([]);
+      setApplicationId(next);
+    }
+  }
   const sourceTitle = (sourceId: string, message?: IntelChatMessage) => {
     const source = message?.sources?.find((item) => item.id === sourceId);
     const label = source?.scope === "related_position" ? "关联岗位参考" : source?.scope === "public" ? "公开资料" : source?.scope === "conversation" ? "历史对话" : "";
@@ -492,8 +564,8 @@ export function IntelPage() {
       <ContextBar className="intel-context">
         <label>
           当前投递
-          <select value={applicationId} onChange={(event) => { setChat([]); setApplicationId(Number(event.target.value)); }} disabled={isRunning}>
-            <option value={0}>选择投递</option>
+          <select value={applicationId} onChange={(event) => chooseApplication(Number(event.target.value))} disabled={isRunning}>
+            <option value={0} disabled={applicationContext !== null}>选择投递</option>
             {applications.map((item) => <option key={item.id} value={item.id}>{applicationLabel(item)}</option>)}
           </select>
         </label>

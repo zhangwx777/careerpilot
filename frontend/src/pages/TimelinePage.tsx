@@ -85,8 +85,9 @@ function TimelineItem({ node, focused, updatingId, onStatusChange }: TimelineIte
 }
 
 export function TimelinePage() {
-  const [searchParams] = useSearchParams();
-  const focusId = Number(searchParams.get("focus")) || null;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedFocus = Number(searchParams.get("focus"));
+  const focusId = Number.isSafeInteger(requestedFocus) && requestedFocus > 0 ? requestedFocus : null;
   const initialDate = searchParams.get("date") || dateKey(new Date());
   const [view, setView] = useState<"list" | "calendar">("list");
   const [page, setPage] = useState(1);
@@ -94,6 +95,7 @@ export function TimelinePage() {
   const [listData, setListData] = useState<Page<TimelineNode>>({
     items: [], total: 0, page: 1, page_size: pageSize,
   });
+  const [focusedNode, setFocusedNode] = useState<TimelineNode | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => {
     return calendarMonthForDateKey(initialDate);
   });
@@ -115,16 +117,31 @@ export function TimelinePage() {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
     setError("");
-    api.timeline
-      .list({ page, page_size: pageSize, status: statusFilter || undefined })
-      .then((result) => { if (!cancelled) setListData(result); })
-      .catch((reason: Error) => { if (!cancelled) setError(reason.message); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [page, revision, statusFilter]);
+    setFocusedNode(null);
+    async function loadList() {
+      try {
+        const result = await api.timeline.list({ page, page_size: pageSize, status: statusFilter || undefined }, signal);
+        if (signal.aborted) return;
+        setListData(result);
+        if (focusId !== null && !result.items.some((item) => item.id === focusId)) {
+          const { items } = await api.timeline.list({ node_id: focusId, page_size: 1 }, signal);
+          if (signal.aborted) return;
+          setFocusedNode(items[0] ?? null);
+          if (!items.length) setError("要查看的日程已不存在。");
+        }
+      } catch (reason) {
+        if (!signal.aborted) setError(reason instanceof Error ? reason.message : "日程读取失败");
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }
+    void loadList();
+    return () => controller.abort();
+  }, [focusId, page, revision, statusFilter]);
 
   const days = useMemo(() => monthGrid(calendarMonth), [calendarMonth]);
 
@@ -170,7 +187,7 @@ export function TimelinePage() {
       behavior: "smooth",
       block: "center",
     });
-  }, [focusId, loading]);
+  }, [focusId, loading, view]);
 
   const nodesByDay = useMemo(() => {
     const grouped = new Map<string, TimelineNode[]>();
@@ -206,6 +223,14 @@ export function TimelinePage() {
     setCalendarMonth(calendarMonthForDateKey(dateKey(today)));
   }
 
+  function clearFocus() {
+    if (focusId === null) return;
+    const params = new URLSearchParams(searchParams);
+    params.delete("focus");
+    setSearchParams(params, { replace: true });
+  }
+
+  const listItems = focusedNode && focusedNode.id === focusId ? [focusedNode, ...listData.items] : listData.items;
   const selectedNodes = nodesByDay.get(selectedDay) ?? [];
 
   return (
@@ -229,7 +254,7 @@ export function TimelinePage() {
       <div className="filter-bar timeline-filters">
         <label className="select-control">
           <span>状态</span>
-          <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as NodeStatus | ""); setPage(1); }}>
+          <select value={statusFilter} onChange={(event) => { clearFocus(); setStatusFilter(event.target.value as NodeStatus | ""); setPage(1); }}>
             <option value="">全部状态</option>
             {NODE_STATUSES.map((status) => <option key={status}>{status}</option>)}
           </select>
@@ -245,17 +270,17 @@ export function TimelinePage() {
               <div className="loading-state" aria-label="正在读取时间线">
                 <span className="skeleton" /><span className="skeleton" /><span className="skeleton" />
               </div>
-            ) : listData.items.length === 0 ? (
+            ) : listItems.length === 0 ? (
               <div className="empty-state">
                 <CalendarDots size={36} weight="duotone" aria-hidden="true" />
                 <strong>还没有安排</strong>
                 <span>从智能录入确认一条通知后，它会出现在这里。</span>
               </div>
-            ) : listData.items.map((item) => (
+            ) : listItems.map((item) => (
               <TimelineItem key={item.id} node={item} focused={item.id === focusId} updatingId={updatingId} onStatusChange={updateStatus} />
             ))}
           </div>
-          <Pagination page={page} pageSize={pageSize} total={listData.total} onChange={setPage} />
+          <Pagination page={page} pageSize={pageSize} total={listData.total} onChange={(next) => { clearFocus(); setPage(next); }} />
         </div>
       ) : (
         <div className="calendar-layout">

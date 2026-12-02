@@ -1,6 +1,6 @@
 import { ClockCounterClockwise, FileText, Sparkle, Trash, UploadSimple } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { allPages } from "../requests";
@@ -34,10 +34,14 @@ function isReport(value: PlannerSession["draft_payload"]): value is PlannerRepor
 export function PlannerPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const requested = Number(params.get("application_id"));
+  const applicationContext = Number.isSafeInteger(requested) && requested > 0 ? requested : null;
+  const contextQuery = applicationContext ? `?application_id=${applicationContext}` : "";
   const sessionId = id ? Number(id) : null;
   const draft = loadDraft<PlannerDraft>(window.localStorage, plannerDraftKey, { applicationId: 0, fileName: "" });
   const [applications, setApplications] = useState<Application[]>([]);
-  const [applicationId, setApplicationId] = useState(draft.applicationId);
+  const [draftApplicationId, setApplicationId] = useState(draft.applicationId);
   const [profile, setProfile] = useState<ResumeProfile | null>(null);
   const [fileName, setFileName] = useState(draft.fileName);
   const [session, setSession] = useState<PlannerSession | null>(null);
@@ -48,7 +52,9 @@ export function PlannerPage() {
   const [confirmingResumeDelete, setConfirmingResumeDelete] = useState(false);
   const [deletingSession, setDeletingSession] = useState<PlannerSession | null>(null);
   const [error, setError] = useState("");
-  const captureRequest = useRequestScope(`${sessionId}:${applicationId}`);
+  const sessionApplicationId = session && session.id === sessionId ? session.application_id : null;
+  const applicationId = sessionApplicationId ?? applicationContext ?? draftApplicationId;
+  const captureRequest = useRequestScope(`${sessionId}:${applicationContext}:${applicationId}`);
   useEffect(() => { setLoading(false); setUploading(false); setError(""); }, [sessionId, applicationId]);
   const [selectedActionIndexes, setSelectedActionIndexes] = useState<number[]>([]);
   const previousPosition = session?.position_id_snapshot != null && session.position_id_snapshot !== session.application.position.id;
@@ -59,7 +65,9 @@ export function PlannerPage() {
     api.planner.resume().then((result) => { if (!cancelled) { setProfile(result); setFileName(result.file_name ?? ""); } }).catch(() => { if (!cancelled) { setProfile(null); setFileName(""); } });
     return () => { cancelled = true; };
   }, []);
-  useEffect(() => { saveDraft(window.localStorage, plannerDraftKey, { applicationId, fileName }); }, [applicationId, fileName]);
+  useEffect(() => {
+    saveDraft(window.localStorage, plannerDraftKey, { applicationId: draftApplicationId, fileName });
+  }, [draftApplicationId, fileName]);
   useEffect(() => {
     let cancelled = false;
     if (!sessionId) {
@@ -68,12 +76,14 @@ export function PlannerPage() {
       api.planner.sessions().then((items) => {
         if (cancelled) return;
         setHistory(items);
-        const isResumable = (item: PlannerSession) => item.status === "生成中" || item.status === "待确认";
-        const resumable = items.find((item) => item.id === active && isResumable(item)) ?? items.find(isResumable);
+        const resumableSessions = items.filter((item) =>
+          (!applicationContext || item.application_id === applicationContext)
+          && (item.status === "生成中" || item.status === "待确认"));
+        const resumable = resumableSessions.find((item) => item.id === active) ?? resumableSessions[0];
         if (resumable) {
-          saveSessionId(window.localStorage, activePlannerSessionKey, resumable.id);
-          navigate(`/planner/${resumable.id}`, { replace: true });
-        } else {
+          if (!applicationContext) saveSessionId(window.localStorage, activePlannerSessionKey, resumable.id);
+          navigate(`/planner/${resumable.id}${contextQuery}`, { replace: true });
+        } else if (!applicationContext) {
           clearDraft(window.localStorage, activePlannerSessionKey);
         }
       }).catch((reason: Error) => { if (!cancelled) setError(reason.message); });
@@ -83,14 +93,16 @@ export function PlannerPage() {
     const refresh = () => api.planner.session(sessionId).then((result) => {
       if (cancelled) return;
       setSession(result);
-      setApplicationId(result.application_id);
-      if (result.status === "生成中" || result.status === "待确认") {
-        saveSessionId(window.localStorage, activePlannerSessionKey, result.id);
-      } else clearDraft(window.localStorage, activePlannerSessionKey);
+      if (!applicationContext) {
+        setApplicationId(result.application_id);
+        if (result.status === "生成中" || result.status === "待确认") {
+          saveSessionId(window.localStorage, activePlannerSessionKey, result.id);
+        } else clearDraft(window.localStorage, activePlannerSessionKey);
+      }
     }).catch((reason: Error) => { if (!cancelled) setError(reason.message); });
     refresh();
     return () => { cancelled = true; };
-  }, [navigate, sessionId]);
+  }, [applicationContext, contextQuery, navigate, sessionId]);
 
   useEffect(() => {
     if (!sessionId || session?.status !== "已完成") {
@@ -127,9 +139,11 @@ export function PlannerPage() {
       const result = await api.planner.session(sessionId, signal);
       if (signal.aborted) return;
       setSession(result);
-      setApplicationId(result.application_id);
-      if (result.status === "生成中") saveSessionId(window.localStorage, activePlannerSessionKey, result.id);
-      else clearDraft(window.localStorage, activePlannerSessionKey);
+      if (!applicationContext) {
+        setApplicationId(result.application_id);
+        if (result.status === "生成中") saveSessionId(window.localStorage, activePlannerSessionKey, result.id);
+        else clearDraft(window.localStorage, activePlannerSessionKey);
+      }
     },
     onError: (reason) => setError(reason instanceof Error ? reason.message : "备战状态读取失败"),
   });
@@ -165,7 +179,13 @@ export function PlannerPage() {
     if (!application) return setError("投递记录不存在");
     if (!application.position.jd_text?.trim()) return setError("目标投递缺少 JD，请先在投递台账补充");
     setLoading(true); setError("");
-    try { const created = await api.planner.create({ application_id: applicationId }); if (!isCurrent()) return; setSession(created); saveSessionId(window.localStorage, activePlannerSessionKey, created.id); navigate(`/planner/${created.id}`, { replace: true }); }
+    try {
+      const created = await api.planner.create({ application_id: applicationId });
+      if (!isCurrent()) return;
+      setSession(created);
+      if (!applicationContext) saveSessionId(window.localStorage, activePlannerSessionKey, created.id);
+      navigate(`/planner/${created.id}${contextQuery}`, { replace: true });
+    }
     catch (reason) { if (!isCurrent()) return; setError(reason instanceof Error ? reason.message : "备战分析失败"); }
     finally { if (isCurrent()) setLoading(false); }
   }
@@ -176,7 +196,7 @@ export function PlannerPage() {
     try {
       const next = await api.planner.retry(sessionId); if (!isCurrent()) return;
       setSession(next);
-      saveSessionId(window.localStorage, activePlannerSessionKey, next.id);
+      if (!applicationContext) saveSessionId(window.localStorage, activePlannerSessionKey, next.id);
     } catch (reason) { if (!isCurrent()) return;
       setError(reason instanceof Error ? reason.message : "重试失败");
     } finally {
@@ -228,8 +248,8 @@ export function PlannerPage() {
       await api.planner.remove(target.id); if (!isCurrent()) return;
       setHistory((current) => current.filter((item) => item.id !== target.id));
       if (sessionId === target.id) {
-        clearDraft(window.localStorage, activePlannerSessionKey);
-        navigate("/planner", { replace: true });
+        if (!applicationContext) clearDraft(window.localStorage, activePlannerSessionKey);
+        navigate(`/planner${contextQuery}`, { replace: true });
       }
       setDeletingSession(null);
     } catch (reason) { if (!isCurrent()) return;
@@ -237,6 +257,12 @@ export function PlannerPage() {
     }
   }
 
+  function chooseApplication(next: number) {
+    if (applicationContext) setParams({ application_id: String(next) });
+    else setApplicationId(next);
+  }
+
+  const visibleHistory = applicationContext ? history.filter((item) => item.application_id === applicationContext) : history;
   const report = session?.draft_payload && isReport(session.draft_payload) ? session.draft_payload : null;
   return (
     <section>
@@ -251,47 +277,51 @@ export function PlannerPage() {
       {!sessionId && (
         <div className="planner-grid">
           <div className="panel planner-form">
-            <label className="resume-upload">
-              <span>简历文件</span>
-              <strong>
-                <UploadSimple size={19} />
-                {uploading ? "正在提取文字…" : profile ? "替换 PDF 或 DOCX 简历" : "上传 PDF 或 DOCX 简历"}
-              </strong>
-              <input
-                type="file"
-                accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx"
-                onChange={uploadResume}
-                disabled={uploading}
-              />
-            </label>
-            {fileName && (
-              <div className="resume-file">
-                <FileText size={19} />
-                <div>
-                  <strong>{fileName}</strong>
-                  <span>{profile ? `${profile.resume_text.length.toLocaleString()} 字，已可用于分析` : "正在读取简历信息"}</span>
+            <div className="planner-resume">
+              <label className="resume-upload">
+                <span>简历文件</span>
+                <strong>
+                  <UploadSimple size={19} />
+                  {uploading ? "正在提取文字…" : profile ? "替换 PDF 或 DOCX 简历" : "上传 PDF 或 DOCX 简历"}
+                </strong>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx"
+                  onChange={uploadResume}
+                  disabled={uploading}
+                />
+              </label>
+              {fileName && (
+                <div className="resume-file">
+                  <FileText size={19} />
+                  <div>
+                    <strong>{fileName}</strong>
+                    <span>{profile ? `${profile.resume_text.length.toLocaleString()} 字，已可用于分析` : "正在读取简历信息"}</span>
+                  </div>
+                  <button className="button ghost danger-button" type="button" disabled={loading} onClick={() => setConfirmingResumeDelete(true)}>
+                    <Trash size={15} />删除
+                  </button>
                 </div>
-                <button className="button ghost danger-button" type="button" disabled={loading} onClick={() => setConfirmingResumeDelete(true)}>
-                  <Trash size={15} />删除
-                </button>
-              </div>
-            )}
-            <label>
-              目标投递
-              <select value={applicationId} onChange={(event) => setApplicationId(Number(event.target.value))}>
-                <option value={0}>选择目标投递</option>
-                {applications.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.position.company.name} · {item.position.title}{item.position.jd_text?.trim() ? "" : "（缺少 JD）"}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="field-help">已按当前设置自动选择分析模型。</p>
-            <button className="button primary" type="button" disabled={loading || uploading} onClick={generate}>
-              <Sparkle size={18} />
-              {loading ? "正在分析…" : "开始备战分析"}
-            </button>
+              )}
+            </div>
+            <div className="planner-target">
+              <label className="field-block">
+                <span>目标投递</span>
+                <select value={applicationId} onChange={(event) => chooseApplication(Number(event.target.value))}>
+                  <option value={0} disabled={applicationContext !== null}>选择目标投递</option>
+                  {applications.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.position.company.name} · {item.position.title}{item.position.jd_text?.trim() ? "" : "（缺少 JD）"}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="field-help">已按当前设置自动选择分析模型。</p>
+              <button className="button primary" type="button" disabled={loading || uploading} onClick={generate}>
+                <Sparkle size={18} />
+                {loading ? "正在分析…" : "开始备战分析"}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -303,13 +333,13 @@ export function PlannerPage() {
             <ClockCounterClockwise size={20} />
             <div>
               <h2>历史分析</h2>
-              <span>已保存 {history.length} 次岗位备战分析</span>
+              <span>已保存 {visibleHistory.length} 次岗位备战分析</span>
             </div>
           </div>
           <div className="planner-history-list">
-            {history.length ? history.map((item) => (
+            {visibleHistory.length ? visibleHistory.map((item) => (
               <div className="planner-history-item" key={item.id}>
-                <Link to={`/planner/${item.id}`}>
+                <Link to={`/planner/${item.id}${contextQuery}`}>
                 <div>
                   <strong>{item.application.position.company.name} · {item.application.position.title}</strong>
                   <small>{formatDateTime(item.created_at)} · {item.provider}</small>
@@ -332,7 +362,7 @@ export function PlannerPage() {
                 <span>{previousPosition ? "投递调整前的岗位分析" : `${session.application.position.company.name} · ${session.application.position.title}`} · {session.status}</span>
               </div>
             </div>
-            <Link className="button ghost" to="/planner">返回并新建分析</Link>
+            <Link className="button ghost" to={`/planner${contextQuery}`}>返回并新建分析</Link>
           </div>
           {session.status === "生成中" && <div className="session-progress" role="status">正在后台分析简历、JD 和面经，完成后会自动载入。</div>}
           {previousPosition && <p className="notice">这份分析保留调整岗位前的资料与练习来源。需要准备当前岗位时，请返回并新建分析。</p>}

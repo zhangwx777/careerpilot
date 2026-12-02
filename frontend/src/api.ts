@@ -201,6 +201,7 @@ export const api = {
         end?: string;
         status?: NodeStatus;
         application_id?: number;
+        node_id?: number;
       } = {},
       signal?: AbortSignal,
     ) => request<Page<TimelineNode>>(`/api/timeline${queryString(params)}`, { signal }),

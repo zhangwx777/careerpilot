@@ -1,8 +1,11 @@
 type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
+export const intelContextDraftsKey = "qiuzhao-agent:intel-context-drafts";
+
 const transientInputDraftKeys = [
   "qiuzhao-agent:notice-raw",
   "qiuzhao-agent:intel-draft",
+  intelContextDraftsKey,
 ] as const;
 
 export function loadDraft<T>(storage: DraftStorage, key: string, fallback: T): T {

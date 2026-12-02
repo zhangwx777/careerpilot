@@ -14,14 +14,22 @@ test("recommendations explain the next actions and refresh after completion", as
   await page.goto("/");
   const recommendations = page.getByRole("region", { name: "建议先做" });
   await expect(recommendations.getByRole("heading", { name: "建议先做" })).toBeVisible();
+  await expect(recommendations.getByRole("link")).toHaveCount(1);
+  await recommendations.getByText("其他建议（1）", { exact: true }).press("Enter");
   await expect(recommendations.getByRole("link")).toHaveCount(2);
   const before = await (await request.get("/api/dashboard")).json();
   const first = before.recommendations[0];
+  const featuredLink = `a[href='/timeline?focus=${first.timeline_node_id}']`;
+  const agenda = page.getByRole("region", { name: "近期日程" });
+  await expect(agenda.locator(featuredLink)).toHaveCount(0);
+  await expect(agenda.getByRole("listitem")).toHaveCount(1);
   await expect(recommendations).toContainText(first.reason.label);
   expect((await request.patch(`/api/timeline/${first.timeline_node_id}/status`, { data: { status: "已完成" } })).ok()).toBe(true);
   await page.reload();
   await expect(recommendations.getByRole("link")).toHaveCount(1);
-  await expect(recommendations.locator(`a[href='/timeline?focus=${first.timeline_node_id}']`)).toHaveCount(0);
+  await expect(recommendations.getByText("其他建议（1）", { exact: true })).toHaveCount(0);
+  await expect(recommendations.locator(featuredLink)).toHaveCount(0);
+  await expect(agenda.getByText("暂无其他近期日程。")).toBeVisible();
   await expect(page.getByRole("heading", { name: "全部待办", exact: true })).toBeVisible();
 });
 

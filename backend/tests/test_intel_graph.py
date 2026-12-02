@@ -44,7 +44,7 @@ class IntelGraphSearchCallbackTestCase(unittest.TestCase):
             graph.invoke(
                 {
                     "intel_session_id": 1,
-                    "provider": "qwen",
+                    "provider": "openai-chat",
                     "query": "测试公司 后端",
                     "user_paste": None,
                     "round_type": "一面",
@@ -98,7 +98,7 @@ class IntelGraphSearchCallbackTestCase(unittest.TestCase):
             result = graph.invoke(
                 {
                     "intel_session_id": 1,
-                    "provider": "qwen",
+                    "provider": "openai-chat",
                     "query": "测试公司 后端",
                     "user_paste": None,
                     "round_type": "一面",
@@ -124,7 +124,7 @@ class IntelGraphTestCase(unittest.TestCase):
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
         # 图节点会解析模型配置；LLM 调用已 mock，这里只需库里有一条可用配置。
         with cls.sessions() as db:
-            save_provider(db, "qwen", api_key="test-key", model="qwen/qwen-max", base_url=None)
+            save_provider(db, "openai-chat", api_key="test-key", model="qwen/qwen-max", base_url=None)
 
     @classmethod
     def tearDownClass(cls):
@@ -138,7 +138,7 @@ class IntelGraphTestCase(unittest.TestCase):
 
     def _session(self):
         with self.sessions.begin() as db:
-            item = IntelSession(application_id=self.application_id, provider="qwen", status="聚合中")
+            item = IntelSession(application_id=self.application_id, provider="openai-chat", status="聚合中")
             db.add(item); db.flush(); return item.id, str(item.thread_id)
 
     def test_newer_source_breaks_equal_difficulty_tie(self):
@@ -166,7 +166,7 @@ class IntelGraphTestCase(unittest.TestCase):
             return IntelExtraction(difficulty=Fact(value=value, source_ids=[source.id]))
         mock_extract.side_effect = extraction
         session_id, thread_id = self._session()
-        result = start_intel_graph(session_id, thread_id, "qwen", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions, supplement_web=True)
+        result = start_intel_graph(session_id, thread_id, "openai-chat", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions, supplement_web=True)
         self.assertIn("__interrupt__", result)
         with self.sessions() as db: self.assertEqual(db.get(IntelSession, session_id).status, "待裁决")
         resume_intel_graph(thread_id, {"difficulty": "困难"}, TEST_DATABASE_URL, self.sessions)
@@ -182,7 +182,7 @@ class IntelGraphTestCase(unittest.TestCase):
     @patch("app.intel_graph.search", return_value=[{"title": "甲面经", "url": "https://a.test", "text": "一面问了算法"}, {"title": "乙面经", "url": "https://b.test", "text": "二面问了项目"}])
     def test_critic_feedback_reextracts_sources(self, _mock_search, mock_extract, _mock_chat, _mock_insight):
         session_id, thread_id = self._session()
-        result = start_intel_graph(session_id, thread_id, "qwen", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions, supplement_web=True)
+        result = start_intel_graph(session_id, thread_id, "openai-chat", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions, supplement_web=True)
         self.assertNotIn("__interrupt__", result)
         self.assertEqual(mock_extract.call_count, 4)
         self.assertEqual(mock_extract.call_args_list[2].kwargs["feedback"], "删除没有来源的结论")
@@ -203,14 +203,14 @@ class IntelGraphTestCase(unittest.TestCase):
         session_id, thread_id = self._session()
         with patch("app.intel_graph._decide_after_aggregate", return_value="critic"):
             with self.assertRaisesRegex(IntelGraphError, "反思模型返回格式无效"):
-                start_intel_graph(session_id, thread_id, "qwen", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions)
+                start_intel_graph(session_id, thread_id, "openai-chat", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions)
 
     @patch("app.intel_graph.rebuild_position_insight")
     @patch("app.intel_graph.chat", return_value='{"approved": true, "feedback": ""}')
     @patch("app.intel_graph.search", side_effect=[[], [], []])
     def test_supplement_search_uses_different_queries(self, mock_search, _mock_chat, _mock_insight):
         session_id, thread_id = self._session()
-        start_intel_graph(session_id, thread_id, "qwen", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions, supplement_web=True)
+        start_intel_graph(session_id, thread_id, "openai-chat", "测试公司 后端", None, TEST_DATABASE_URL, self.sessions, supplement_web=True)
         self.assertEqual(
             [call.args[0] for call in mock_search.call_args_list],
             ["测试公司 后端 面经", "测试公司 后端 面经 技术面 算法 项目 八股", "测试公司 后端 面经 笔试 高频题"],

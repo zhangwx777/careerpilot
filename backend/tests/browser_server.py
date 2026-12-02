@@ -33,7 +33,7 @@ from app import phase3_api, parse_graph, planner_api, task_execution, agent_runt
 from app.llm.budget import current_budget
 from app.llm.config_store import save_provider
 from app.models import Application, Company, DailyBriefing, Position, TimelineNode, PlannerSession, PreparationTask, ResumeProfile
-from app.parsing import NoticeExtraction
+from app.parsing import NoticeExtraction, NoticeParseError
 from app.planner_schemas import PlannerDraft, PreparationAnswer, PreparationFeedback
 from app.planner_coach import PlannerCoachError
 
@@ -45,11 +45,15 @@ def foreign_keys(connection, _record):
 sessions = sessionmaker(engine, expire_on_commit=False)
 graph = None
 
-def reset():
+def initialize_database():
     global graph
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     graph = parse_graph.build_parse_graph(InMemorySaver(), sessions)
+
+
+def reset():
+    initialize_database()
     with sessions() as db:
         position = Position(company=Company(name="历史示例公司"), title="工程师" * 20)
         for _ in range(2):
@@ -58,7 +62,7 @@ def reset():
             db.flush()
             db.add(TimelineNode(application_id=application.id, node_type="笔试", status="待处理",
                                 time_mode="固定时间", scheduled_at=datetime.now(timezone.utc)))
-        save_provider(db, "qwen", api_key="synthetic-browser-key", model="qwen/qwen-max", base_url=None)
+        save_provider(db, "openai-chat", api_key="synthetic-browser-key", model="browser-test-model", base_url=None)
         db.add(DailyBriefing(briefing_date=datetime.now(ZoneInfo("Asia/Shanghai")).date(), payload={
             "alerts": [{"timeline_node_id": 1, "title": "历史笔试", "scheduled_at": datetime.now(timezone.utc).isoformat(), "alert_types": ["临期"]}],
             "today_tasks": [], "new_sources": [], "search_errors": [],
@@ -125,7 +129,7 @@ def preparation_fixture(legacy: bool = False):
         foreign = Application(position=Position(company=Company(name="其他岗位公司"), title="设计岗位", jd_text="合成设计岗位说明"), status="已投递")
         db.add_all([ResumeProfile(id=1, resume_text="合成简历：参与缓存练习项目。"), foreign])
         if legacy:
-            session = PlannerSession(application_id=1, provider="qwen", resume_snapshot="合成历史简历", jd_snapshot="合成历史岗位", intel_snapshot=[], available_windows=[], status="已完成")
+            session = PlannerSession(application_id=1, provider="openai-chat", resume_snapshot="合成历史简历", jd_snapshot="合成历史岗位", intel_snapshot=[], available_windows=[], status="已完成")
             db.add(session)
             db.flush()
             db.add(PreparationTask(planner_session_id=session.id, application_id=1, title="历史缓存练习", status="已完成", answer_payload=answer.model_dump(), user_answer="缓存能减少回源，但还没有解释边界。", feedback_payload=feedback.model_dump()))
@@ -141,7 +145,7 @@ def followup_fixture():
     with sessions() as db:
         application = db.get(Application, base["same_position_application_id"])
         plan = PlannerSession(application_id=application.id, position_id_snapshot=application.position_id,
-            provider="qwen", resume_snapshot="合成缓存练习简历", jd_snapshot=application.position.jd_text,
+            provider="openai-chat", resume_snapshot="合成缓存练习简历", jd_snapshot=application.position.jd_text,
             intel_snapshot=[], practice_snapshot=[], available_windows=[], status="已完成")
         db.add(plan)
         db.flush()
@@ -175,6 +179,41 @@ def followup_stream(*_args, **_kwargs):
         {"operation": "reschedule_task", "task_id": case["reschedule_task_id"], "reason": "这项练习原定在面试之后，建议提前到面试前。", "source_ids": [f"task-{case['reschedule_task_id']}", f"timeline-{case['interview_id']}"], "after": {"scheduled_at": case["suggested_start"], "ends_at": case["suggested_end"]}},
         {"operation": "skip_task", "task_id": case["skip_task_id"], "reason": "先完成岗位要求的缓存准备，这项补充练习可以暂缓并保留恢复入口。", "source_ids": [f"task-{case['skip_task_id']}", f"timeline-{case['interview_id']}"], "after": {}},
     ]}, ensure_ascii=False)
+
+
+def briefing_history_fixture():
+    reset()
+    now = datetime.now(timezone.utc)
+    today = now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    with sessions() as db:
+        db.add_all([
+            TimelineNode(application_id=1, node_type="笔试", time_mode="固定时间",
+                         scheduled_at=now - timedelta(days=age))
+            for age in range(1, 13)
+        ])
+        node = TimelineNode(application_id=1, node_type="一面", title="历史简报中的面试",
+                            time_mode="固定时间", scheduled_at=now + timedelta(days=1))
+        plan = PlannerSession(application_id=1, provider="openai-chat", status="已完成",
+                              resume_snapshot="合成简历", jd_snapshot="合成岗位",
+                              intel_snapshot=[], available_windows=[])
+        db.add_all([node, plan])
+        db.flush()
+        task = PreparationTask(planner_session_id=plan.id, application_id=1, title="历史简报中的练习")
+        db.add(task)
+        db.flush()
+        for age in range(1, 32):
+            payload = {"alerts": [], "today_tasks": [], "new_sources": [], "search_errors": []}
+            briefing_date = today - timedelta(days=age)
+            if age == 30:
+                payload["alerts"] = [{"timeline_node_id": node.id, "title": node.title,
+                                      "scheduled_at": node.scheduled_at.isoformat(), "alert_types": ["临期"]}]
+                payload["today_tasks"] = [{"task_id": task.id, "title": task.title,
+                                           "scheduled_at": now.isoformat(), "ends_at": now.isoformat(),
+                                           "application_id": task.application_id}]
+            db.add(DailyBriefing(briefing_date=briefing_date, payload=payload))
+        db.commit()
+        return {"node_id": node.id, "task_id": task.id, "today": today.isoformat(),
+                "old_date": (today - timedelta(days=30)).isoformat()}
 
 
 def fail_followup_model():
@@ -212,14 +251,67 @@ app.dependency_overrides[get_db] = database
 test_app = FastAPI()
 test_app.post("/__test/reset")(reset)
 test_app.post("/__test/preparation")(preparation_fixture)
+test_app.post("/__test/briefing-history")(briefing_history_fixture)
 test_app.post("/__test/fail-review")(fail_browser_review)
 test_app.post("/__test/followup")(followup_fixture)
 test_app.post("/__test/fail-followup")(fail_followup_model)
 test_app.post("/__test/restore-followup")(restore_followup_model)
 test_app.post("/__test/run-followup-scheduler")(run_followup_scheduler)
 test_app.mount("/", app)
-reset()
+
+
+def demo_workspace():
+    from sqlalchemy import DateTime
+
+    from app import api as workspace_api
+    from app.llm import config_store
+    from browser_demo import DEMO_MODELS, DemoUtcDateTime, configure_demo_models, seed_demo_workspace
+
+    for table in Base.metadata.tables.values():
+        for column in table.columns:
+            if isinstance(column.type, DateTime) and column.type.timezone:
+                column.type = DemoUtcDateTime()
+    initialize_database()
+    config_store.LEGACY_CONFIG_SECRET_FILES = ()
+    config_store.LEGACY_CONFIG_SECRET_KEYRING_DIRS = (config_store.CONFIG_SECRET_KEYRING_DIR,)
+    with sessions() as db:
+        configure_demo_models(db)
+    with sessions.begin() as db:
+        notices = seed_demo_workspace(db, datetime.now(timezone.utc))
+    extractions = {session.raw_text: extraction for session, extraction in notices}
+
+    def extract_demo_notice(raw_text, *_args, **_kwargs):
+        value = extractions.get(raw_text.strip())
+        if value is None:
+            raise NoticeParseError("离线演示支持预置通知，请从“待确认”中打开样例。")
+        return value
+
+    def list_demo_models(_db, provider, **_kwargs):
+        return [DEMO_MODELS[provider]] if provider in DEMO_MODELS else []
+
+    parse_graph.extract_notice = extract_demo_notice
+    workspace_api.list_available_models = list_demo_models
+    for session, _ in notices:
+        start(session.id, str(session.thread_id), session.raw_text, session.created_at, session.provider)
+    return app
+
 
 if __name__ == "__main__":
+    import argparse
     import uvicorn
-    uvicorn.run(test_app, host="127.0.0.1", port=18765, lifespan="off")
+
+    parser = argparse.ArgumentParser(description="Run CareerPilot with local browser fixtures.")
+    parser.add_argument("--demo", action="store_true", help="Load the isolated, curated demo workspace.")
+    parser.add_argument("--port", type=int, default=18765)
+    args = parser.parse_args()
+    if args.demo:
+        target = demo_workspace()
+    else:
+        reset()
+        target = test_app
+    try:
+        uvicorn.run(target, host="127.0.0.1", port=args.port, lifespan="off")
+    finally:
+        engine.dispose()
+else:
+    reset()

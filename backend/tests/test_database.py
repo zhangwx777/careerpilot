@@ -56,6 +56,7 @@ class PostgresInitializationTestCase(unittest.TestCase):
                     (4, "application_stage_history"),
                     (5, "practice_history"),
                     (6, "followup"),
+                    (7, "llm_format_keys"),
                 ],
             )
 
@@ -212,7 +213,7 @@ class PostgresInitializationTestCase(unittest.TestCase):
                 db.execute(text("DROP TABLE followup_check"))
                 db.execute(text("DROP TABLE followup_goal"))
                 db.execute(text("ALTER TABLE preparation_task DROP COLUMN revision"))
-                db.execute(text("DELETE FROM careerpilot_schema_migrations WHERE version=6"))
+                db.execute(text("DELETE FROM careerpilot_schema_migrations WHERE version>=6"))
                 db.execute(text("INSERT INTO company (id,name,created_at) VALUES (1010,'Synthetic migration',now())"))
             initialize_database(url)
             initialize_database(url)

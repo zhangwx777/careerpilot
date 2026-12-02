@@ -405,6 +405,7 @@ def list_timeline(
     start_at: datetime | None = Query(default=None, alias="start"),
     end_at: datetime | None = Query(default=None, alias="end"),
     node_status: NodeStatus | None = Query(default=None, alias="status"),
+    node_id: Annotated[int | None, Query(gt=0)] = None,
 ):
     _validate_timeline_range(start_at, end_at)
     timeline_date = case(
@@ -412,6 +413,8 @@ def list_timeline(
         else_=TimelineNode.scheduled_at,
     )
     filters = []
+    if node_id is not None:
+        filters.append(TimelineNode.id == node_id)
     if application_id is not None:
         filters.append(TimelineNode.application_id == application_id)
     if start_at is not None:

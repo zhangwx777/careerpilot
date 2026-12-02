@@ -1,6 +1,6 @@
 """统一的多模型调用入口。
 
-用 LiteLLM 把 claude/openai/deepseek/qwen 收敛到一个 chat() 函数。
+通过 LiteLLM 按所选 API 格式发送请求。
 调用时显式指定 provider，模型名/key/base_url 必须来自网页配置或任务快照。
 """
 
@@ -10,7 +10,11 @@ from typing import Any, TypedDict
 
 import litellm
 
-from app.llm.registry import LLM_RETRIES, LLM_TIMEOUT_SECONDS
+from app.llm.registry import (
+    LLM_RETRIES,
+    LLM_TIMEOUT_SECONDS,
+    litellm_provider,
+)
 from app.llm.budget import BudgetExceeded, current_budget
 
 
@@ -219,15 +223,13 @@ def _request_kwargs(
         raise RuntimeError(f"厂商 {provider} 未配置 model")
     kwargs: dict = {
         "model": cfg["model"],
-        # 网页配置里存的是厂商自己的裸模型名（如 deepseek-chat），LiteLLM 只能从
-        # claude-/gpt- 这类前缀反推厂商，deepseek/qwen 会直接报 Provider NOT
-        # provided。调用方已经知道 provider，显式传给 LiteLLM 完成路由。
-        "custom_llm_provider": provider,
+        # 网关可自定义模型名，显式按所选格式路由。
+        "custom_llm_provider": litellm_provider(provider),
         "messages": messages,
         "api_key": cfg["api_key"],
         "timeout": LLM_TIMEOUT_SECONDS,
         "num_retries": LLM_RETRIES,
-        # Model capabilities vary across the four providers and compatible
+        # Model capabilities vary across providers and compatible
         # gateways.  Let LiteLLM remove unsupported optional parameters (for
         # example temperature on reasoning models) before sending a request.
         "drop_params": True,
@@ -247,6 +249,11 @@ def _request_kwargs(
         kwargs["response_format"] = response_format
     if generation == "structured":
         kwargs["temperature"] = 0
+    # LiteLLM 的 Responses bridge 转换工具、图片、结构化输出及流式事件。
+    if provider == "openai-responses":
+        kwargs["model"] = f"responses/{cfg['model']}"
+    elif provider == "openai-chat":
+        kwargs["_skip_responses_api_bridge"] = True
     return kwargs
 
 
@@ -260,7 +267,7 @@ def chat(
     """调用指定厂商的模型，返回文本内容。
 
     messages: [{"role": "user"/"system"/"assistant", "content": "..."}]
-    provider: "anthropic" / "openai" / "deepseek" / "qwen"
+    provider: "openai-chat" / "openai-responses" / "anthropic"
     """
     kwargs = _request_kwargs(
         messages, provider, response_format, config, generation=generation

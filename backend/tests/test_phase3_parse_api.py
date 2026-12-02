@@ -31,7 +31,7 @@ class ParseSessionApiTestCase(unittest.TestCase):
         cls.session_factory = sessionmaker(bind=cls.engine, expire_on_commit=False)
         # 创建解析会话时需解析可用模型；LLM 调用已 mock，只需库里有一条可用配置。
         with cls.session_factory() as db:
-            save_provider(db, "qwen", api_key="test-key", model="qwen/qwen-max", base_url=None)
+            save_provider(db, "openai-chat", api_key="test-key", model="qwen/qwen-max", base_url=None)
 
     @classmethod
     def tearDownClass(cls):
@@ -233,7 +233,7 @@ class ParseSessionApiTestCase(unittest.TestCase):
         with self.session_factory.begin() as db:
             session = ParseSession(
                 raw_text="投递回执",
-                provider="qwen",
+                provider="openai-chat",
                 status="待确认",
             )
             db.add(session)

@@ -41,11 +41,11 @@ class BackgroundDispatchTestCase(unittest.TestCase):
     def test_parse_create_queues_work_and_returns_pending_status(self, start_graph):
         tasks = BackgroundTasks()
 
-        with patch("app.phase3_api.resolve_provider", return_value="qwen"), patch(
+        with patch("app.phase3_api.resolve_provider", return_value="openai-chat"), patch(
             "app.phase3_api.snapshot_for", return_value="snapshot"
         ):
             created = create_parse_session(
-                ParseSessionCreate(raw_text="请参加笔试", provider="qwen"),
+                ParseSessionCreate(raw_text="请参加笔试", provider="openai-chat"),
                 tasks,
                 FakeParseDb(),
             )

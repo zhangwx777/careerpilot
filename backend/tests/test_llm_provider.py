@@ -51,20 +51,48 @@ class LlmProviderParametersTestCase(unittest.TestCase):
             "model": "test-model",
         }
 
-    def test_request_passes_explicit_provider_to_litellm(self):
-        for provider in ("openai", "anthropic", "deepseek", "qwen"):
-            with self.subTest(provider=provider):
+    def test_request_maps_format_to_litellm_provider(self):
+        cases = {
+            "openai-chat": "openai",
+            "openai-responses": "openai",
+            "anthropic": "anthropic",
+        }
+        for fmt, expected in cases.items():
+            with self.subTest(provider=fmt):
                 kwargs = _request_kwargs(
                     [{"role": "user", "content": "{}"}],
-                    provider,
+                    fmt,
                     {"type": "json_object"},
                     self.config,
                     generation="structured",
                 )
-                self.assertEqual(kwargs["custom_llm_provider"], provider)
+                self.assertEqual(kwargs["custom_llm_provider"], expected)
+
+    @patch("litellm.responses")
+    def test_responses_format_converts_tool_history_and_definitions(self, responses):
+        from litellm.types.utils import ModelResponse
+
+        responses.return_value = ModelResponse(choices=[{"message": {"role": "assistant", "content": "done"}}])
+        function = {"name": "lookup", "arguments": "{}"}
+        result = chat_with_tools(
+            [
+                {"role": "user", "content": "check"},
+                {"role": "assistant", "tool_calls": [{"type": "function", "id": "call_1", "function": function}]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "found"},
+            ],
+            [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+            "openai-responses",
+            config=self.config,
+        )
+        self.assertEqual(result["content"], "done")
+        payload = responses.call_args.kwargs
+        self.assertEqual(payload["tools"][0]["name"], "lookup")
+        self.assertNotIn("function", payload["tools"][0])
+        self.assertEqual(payload["input"][-2]["type"], "function_call")
+        self.assertEqual(payload["input"][-1], {"type": "function_call_output", "call_id": "call_1", "output": [{"type": "input_text", "text": "found"}]})
 
     def test_all_providers_allow_litellm_to_drop_unsupported_parameters(self):
-        for provider in ("openai", "anthropic", "deepseek", "qwen"):
+        for provider in ("openai-chat", "openai-responses", "anthropic"):
             with self.subTest(provider=provider):
                 kwargs = _request_kwargs(
                     [{"role": "user", "content": "{}"}],

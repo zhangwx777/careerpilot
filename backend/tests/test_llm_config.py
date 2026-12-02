@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +18,7 @@ from app.llm.config_store import (
     LlmConfigError,
     _model_endpoint_candidates,
     config_from_snapshot,
+    encrypt_text,
     get_effective_config,
     get_search_api_key,
     list_provider_status,
@@ -68,21 +70,41 @@ class LlmConfigTestCase(unittest.TestCase):
     def test_database_override_is_encrypted_and_round_trips(self):
         row = save_provider(
             self.db,
-            "deepseek",
+            "openai-chat",
             api_key="db-secret-key",
             model="deepseek/deepseek-chat",
             base_url="https://example.test/v1",
         )
         self.assertNotIn("db-secret-key", row.encrypted_api_key)
         self.assertEqual(
-            get_effective_config(self.db, "deepseek"),
+            get_effective_config(self.db, "openai-chat"),
             {"api_key": "db-secret-key", "api_base": "https://example.test/v1", "model": "deepseek/deepseek-chat"},
         )
+
+    def test_format_migration_preserves_default_endpoint_and_other_credentials(self):
+        from app.migrations.versions.v0007_llm_format_keys import upgrade
+
+        self.db.add_all([
+            LlmProviderConfig(provider="openai", model="old", encrypted_api_key="cipher-one"),
+            LlmProviderConfig(provider="qwen", model="qwen/model", encrypted_api_key="cipher-two"),
+            LlmSettings(id=1, default_provider="qwen", planner_provider="openai"),
+        ])
+        self.db.flush()
+        upgrade(self.db.connection())
+        upgrade(self.db.connection())
+        self.db.expire_all()
+        selected = self.db.get(LlmProviderConfig, "openai-chat")
+        self.assertEqual(selected.encrypted_api_key, "cipher-two")
+        self.assertEqual(selected.model, "model")
+        self.assertEqual(selected.base_url, "https://dashscope.aliyuncs.com/compatible-mode/v1")
+        self.assertEqual(self.db.get(LlmProviderConfig, "openai").encrypted_api_key, "cipher-one")
+        settings = self.db.get(LlmSettings, 1)
+        self.assertEqual((settings.default_provider, settings.planner_provider), ("openai-chat", "openai-chat"))
 
     def test_saved_deepseek_config_survives_a_new_database_session(self):
         save_provider(
             self.db,
-            "deepseek",
+            "openai-chat",
             api_key="persistent-key",
             model="deepseek-chat",
             base_url="https://api.deepseek.com",
@@ -91,14 +113,14 @@ class LlmConfigTestCase(unittest.TestCase):
         fresh_session = Session(self.engine)
         try:
             self.assertEqual(
-                get_effective_config(fresh_session, "deepseek"),
+                get_effective_config(fresh_session, "openai-chat"),
                 {
                     "api_key": "persistent-key",
                     "api_base": "https://api.deepseek.com",
                     "model": "deepseek-chat",
                 },
             )
-            status = next(item for item in list_provider_status(fresh_session) if item["name"] == "deepseek")
+            status = next(item for item in list_provider_status(fresh_session) if item["name"] == "openai-chat")
             self.assertTrue(status["configured"])
         finally:
             fresh_session.close()
@@ -123,7 +145,7 @@ class LlmConfigTestCase(unittest.TestCase):
     def test_provider_list_stays_usable_when_stored_key_cannot_be_decrypted(self):
         save_provider(
             self.db,
-            "openai",
+            "openai-responses",
             api_key="old-secret-key",
             model="openai/gpt-4o-mini",
             base_url=None,
@@ -138,7 +160,7 @@ class LlmConfigTestCase(unittest.TestCase):
             with TestClient(app) as client:
                 response = client.get("/api/providers")
             self.assertEqual(response.status_code, 200, response.text)
-            status = next(item for item in response.json() if item["name"] == "openai")
+            status = next(item for item in response.json() if item["name"] == "openai-responses")
         finally:
             app.dependency_overrides.clear()
 
@@ -166,7 +188,7 @@ class LlmConfigTestCase(unittest.TestCase):
     def test_resaving_unreadable_provider_requires_a_replacement_key(self):
         save_provider(
             self.db,
-            "openai",
+            "openai-responses",
             api_key="old-secret-key",
             model="openai/gpt-4o-mini",
             base_url=None,
@@ -176,7 +198,7 @@ class LlmConfigTestCase(unittest.TestCase):
         with self.assertRaisesRegex(LlmConfigError, "重新填写 API Key"):
             save_provider(
                 self.db,
-                "openai",
+                "openai-responses",
                 api_key=None,
                 model="openai/gpt-4o-mini",
                 base_url=None,
@@ -185,15 +207,15 @@ class LlmConfigTestCase(unittest.TestCase):
     def test_resaving_unchanged_connection_keeps_validation_result(self):
         save_provider(
             self.db,
-            "deepseek",
+            "openai-chat",
             api_key="key",
             model="deepseek-chat",
             base_url="https://api.deepseek.com",
         )
-        touch_validation(self.db, "deepseek", "已验证", "连接成功")
+        touch_validation(self.db, "openai-chat", "已验证", "连接成功")
         row = save_provider(
             self.db,
-            "deepseek",
+            "openai-chat",
             api_key=None,
             model="deepseek-chat",
             base_url="https://api.deepseek.com",
@@ -205,15 +227,15 @@ class LlmConfigTestCase(unittest.TestCase):
     def test_changing_connection_field_invalidates_validation_result(self):
         save_provider(
             self.db,
-            "deepseek",
+            "openai-chat",
             api_key="key",
             model="deepseek-chat",
             base_url="https://api.deepseek.com",
         )
-        touch_validation(self.db, "deepseek", "已验证", "连接成功")
+        touch_validation(self.db, "openai-chat", "已验证", "连接成功")
         row = save_provider(
             self.db,
-            "deepseek",
+            "openai-chat",
             api_key=None,
             model="deepseek-reasoner",
             base_url="https://api.deepseek.com",
@@ -221,29 +243,36 @@ class LlmConfigTestCase(unittest.TestCase):
         self.assertEqual(row.validation_status, "未验证")
         self.assertIsNone(row.last_tested_at)
 
+    def test_queued_vendor_snapshot_retains_original_connection(self):
+        config = {"model": "historical-model", "api_base": "https://old.example.test", "api_key": "old-key"}
+        token = encrypt_text(json.dumps({"provider": "deepseek", **config}))
+        self.assertEqual(config_from_snapshot(token, self.db, "deepseek"), config)
+        with self.assertRaises(LlmConfigError):
+            config_from_snapshot(token, self.db, "openai-chat")
+
     def test_task_snapshot_survives_later_provider_change(self):
-        save_provider(self.db, "openai", api_key="first-key", model="openai/one", base_url=None)
-        token = snapshot_for(self.db, "openai")
-        save_provider(self.db, "openai", api_key="second-key", model="openai/two", base_url=None)
-        self.assertEqual(config_from_snapshot(token, self.db, "openai")["api_key"], "first-key")
+        save_provider(self.db, "openai-responses", api_key="first-key", model="openai/one", base_url=None)
+        token = snapshot_for(self.db, "openai-responses")
+        save_provider(self.db, "openai-responses", api_key="second-key", model="openai/two", base_url=None)
+        self.assertEqual(config_from_snapshot(token, self.db, "openai-responses")["api_key"], "first-key")
 
     def test_default_provider_prefers_explicit_setting(self):
-        save_provider(self.db, "deepseek", api_key="key", model="deepseek/chat", base_url=None)
-        set_default_provider(self.db, "deepseek")
+        save_provider(self.db, "openai-chat", api_key="key", model="deepseek/chat", base_url=None)
+        set_default_provider(self.db, "openai-chat")
         statuses = {item["name"]: item for item in list_provider_status(self.db)}
-        self.assertTrue(statuses["deepseek"]["is_default"])
-        self.assertFalse(statuses["openai"]["is_default"])
+        self.assertTrue(statuses["openai-chat"]["is_default"])
+        self.assertFalse(statuses["openai-responses"]["is_default"])
 
     def test_web_configuration_is_implicit_default(self):
-        save_provider(self.db, "deepseek", api_key="key", model="deepseek/chat", base_url=None)
-        self.assertEqual(resolve_provider(self.db), "deepseek")
+        save_provider(self.db, "openai-chat", api_key="key", model="deepseek/chat", base_url=None)
+        self.assertEqual(resolve_provider(self.db), "openai-chat")
 
     def test_role_mapping_round_trips_and_falls_back_to_default(self):
         from app.llm.config_store import get_role_status, save_role_providers
 
-        save_provider(self.db, "deepseek", api_key="key", model="deepseek/chat", base_url=None)
+        save_provider(self.db, "openai-chat", api_key="key", model="deepseek/chat", base_url=None)
         save_provider(self.db, "anthropic", api_key="key", model="anthropic/claude", base_url=None)
-        set_default_provider(self.db, "deepseek")
+        set_default_provider(self.db, "openai-chat")
         saved = save_role_providers(self.db, {"interview": "anthropic", "planner": None, "briefing": None, "vision": None})
         self.assertEqual(saved["interview"], "anthropic")
         self.assertEqual(get_role_status(self.db)["interview"]["effective_provider"], "anthropic")
@@ -253,7 +282,7 @@ class LlmConfigTestCase(unittest.TestCase):
         from app.llm.config_store import save_role_providers
 
         with self.assertRaises(LlmConfigError):
-            save_role_providers(self.db, {"interview": "deepseek", "planner": None, "briefing": None, "vision": None})
+            save_role_providers(self.db, {"interview": "openai-chat", "planner": None, "briefing": None, "vision": None})
 
     def test_base_url_rejects_credentials_and_non_http_schemes(self):
         with self.assertRaises(LlmConfigError):
@@ -263,7 +292,7 @@ class LlmConfigTestCase(unittest.TestCase):
 
     def test_model_catalogue_accepts_root_or_chat_completion_base_urls(self):
         self.assertEqual(
-            _model_endpoint_candidates("openai", "https://gateway.test/v1"),
+            _model_endpoint_candidates("openai-responses", "https://gateway.test/v1"),
             ["https://gateway.test/v1/models"],
         )
         self.assertEqual(
@@ -271,16 +300,16 @@ class LlmConfigTestCase(unittest.TestCase):
             ["https://gateway.test/models", "https://gateway.test/v1/models"],
         )
         self.assertEqual(
-            _model_endpoint_candidates("openai", "https://gateway.test/v1/chat/completions"),
+            _model_endpoint_candidates("openai-responses", "https://gateway.test/v1/chat/completions"),
             ["https://gateway.test/v1/models"],
         )
 
     def test_unconfigured_web_provider_is_not_available(self):
-        status = next(item for item in list_provider_status(self.db) if item["name"] == "openai")
+        status = next(item for item in list_provider_status(self.db) if item["name"] == "openai-responses")
         self.assertFalse(status["configured"])
         self.assertIsNone(status["source"])
         with self.assertRaises(LlmConfigError):
-            get_effective_config(self.db, "openai")
+            get_effective_config(self.db, "openai-responses")
 
     def test_api_masks_keys_and_supports_default_selection(self):
         def override_db():
@@ -290,7 +319,7 @@ class LlmConfigTestCase(unittest.TestCase):
         try:
             with TestClient(app) as client:
                 saved = client.put(
-                    "/api/llm/providers/deepseek",
+                    "/api/llm/providers/openai-chat",
                     json={"api_key": "api-secret", "model": "deepseek/chat", "base_url": None},
                 )
                 self.assertEqual(saved.status_code, 200, saved.text)
@@ -299,9 +328,9 @@ class LlmConfigTestCase(unittest.TestCase):
                 listed = client.get("/api/providers")
                 self.assertEqual(listed.status_code, 200, listed.text)
                 self.assertNotIn("api-secret", listed.text)
-                selected = client.put("/api/llm/default", json={"provider": "deepseek"})
+                selected = client.put("/api/llm/default", json={"provider": "openai-chat"})
                 self.assertEqual(selected.status_code, 200, selected.text)
-                self.assertTrue(next(item for item in selected.json() if item["name"] == "deepseek")["is_default"])
+                self.assertTrue(next(item for item in selected.json() if item["name"] == "openai-chat")["is_default"])
         finally:
             app.dependency_overrides.clear()
 
@@ -311,9 +340,9 @@ class LlmConfigTestCase(unittest.TestCase):
 
         app.dependency_overrides[get_db] = override_db
         try:
-            with patch("app.api.chat", return_value="{\"ok\":true}") as chat_mock, TestClient(app) as client:
+            with patch("app.api.chat", return_value="{\"ok\":true}") as chat_mock, patch("app.api.chat_with_tools", return_value={"tool_calls": []}), patch("app.api.chat_stream", return_value=iter(["ok"])), TestClient(app) as client:
                 success = client.post(
-                    "/api/llm/providers/openai/test",
+                    "/api/llm/providers/openai-responses/test",
                     json={"model": "openai/gpt", "api_key": "temporary-key", "base_url": None},
                 )
                 self.assertEqual(success.status_code, 200, success.text)
@@ -326,7 +355,7 @@ class LlmConfigTestCase(unittest.TestCase):
 
             with patch("app.api.chat", side_effect=LlmCallError("timeout")), TestClient(app) as client:
                 failure = client.post(
-                    "/api/llm/providers/openai/test",
+                    "/api/llm/providers/openai-responses/test",
                     json={"model": "openai/gpt", "api_key": "temporary-key", "base_url": None},
                 )
                 self.assertEqual(failure.status_code, 200, failure.text)
@@ -354,7 +383,7 @@ class LlmConfigTestCase(unittest.TestCase):
         try:
             with patch("app.llm.config_store.urlopen", return_value=FakeResponse()) as request:
                 response = TestClient(app).post(
-                    "/api/llm/providers/openai/models",
+                    "/api/llm/providers/openai-responses/models",
                     json={"api_key": "temporary-key", "base_url": "https://api.example.test/v1"},
                 )
                 self.assertEqual(response.status_code, 200, response.text)
@@ -386,7 +415,7 @@ class LlmConfigTestCase(unittest.TestCase):
                 side_effect=[HTTPError("https://gateway.test/models", 404, "missing", {}, None), FakeResponse()],
             ) as request:
                 response = TestClient(app).post(
-                    "/api/llm/providers/openai/models",
+                    "/api/llm/providers/openai-responses/models",
                     json={"api_key": "temporary-key", "base_url": "https://gateway.test"},
                 )
                 self.assertEqual(response.status_code, 200, response.text)

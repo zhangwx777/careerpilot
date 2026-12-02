@@ -17,7 +17,7 @@ from app.intel_schemas import Fact, IntelExtraction, IntelPayload, IntelQuestion
 class IntelFeatureTestCase(unittest.TestCase):
     def test_image_extract_maps_result_by_order_when_model_changes_filename(self):
         payload = IntelImageExtractCreate(
-            provider="qwen",
+            provider="openai-chat",
             images=[IntelImage(name="面经截图.png", mime_type="image/png", data_url="data:image/png;base64," + "A" * 32)],
         )
         with patch("app.intel_api.chat", return_value='{"images":[{"name":"image-1","text":"一面问了项目复盘"}]}'):
@@ -26,7 +26,7 @@ class IntelFeatureTestCase(unittest.TestCase):
 
     def test_image_extract_does_not_silently_return_empty_text(self):
         payload = IntelImageExtractCreate(
-            provider="qwen",
+            provider="openai-chat",
             images=[IntelImage(name="空白.png", mime_type="image/png", data_url="data:image/png;base64," + "A" * 32)],
         )
         with patch("app.intel_api.chat", return_value='{"images":[{"name":"空白.png","text":""}]}'):
@@ -82,10 +82,10 @@ class IntelFeatureTestCase(unittest.TestCase):
         db = FakeDb()
         tasks = FakeTasks()
         with patch("app.intel_api._chat_context", return_value=(application, IntelPayload(), [source])), \
-                patch("app.intel_api.resolve_provider", return_value="qwen"), \
+                patch("app.intel_api.resolve_provider", return_value="openai-chat"), \
                 patch("app.intel_api.snapshot_for", return_value=None):
             result = create_intel_chat(
-                IntelChatCreate(application_id=1, provider="qwen", question="如何设计 Agent workflow？"),
+                IntelChatCreate(application_id=1, provider="openai-chat", question="如何设计 Agent workflow？"),
                 tasks,
                 db,
             )
@@ -211,7 +211,7 @@ class IntelFeatureTestCase(unittest.TestCase):
         ],
     )
     def test_invalid_extraction_is_repaired_once(self, mock_chat):
-        result = extract_intel(SourceRecord(id="user-paste", title="用户粘贴", text="如何设计 workflow？"), "qwen")
+        result = extract_intel(SourceRecord(id="user-paste", title="用户粘贴", text="如何设计 workflow？"), "openai-chat")
         self.assertEqual(result.questions[0].source_ids, ["user-paste"])
         self.assertEqual(mock_chat.call_count, 2)
 

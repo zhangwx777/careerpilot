@@ -64,7 +64,7 @@ PageSize = Annotated[int, Query(ge=1, le=100)]
 @router.get("/providers", response_model=list[ProviderRead])
 @router.get("/llm/providers", response_model=list[ProviderRead], include_in_schema=False)
 def list_providers(db: DbSession):
-    """返回四家 provider 的脱敏状态，供任务选择和设置页使用。"""
+    """返回各 API 格式 provider 的脱敏状态，供任务选择和设置页使用。"""
     try:
         return list_provider_status(db)
     except LlmConfigError as exc:
