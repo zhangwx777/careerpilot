@@ -24,7 +24,7 @@ class PlannerTestCase(unittest.TestCase):
         cls.sessions = sessionmaker(bind=cls.engine, expire_on_commit=False)
         # 图节点解析模型配置；extract_plan 已 mock，只需库里有一条可用配置。
         with cls.sessions() as db:
-            save_provider(db, "qwen", api_key="test-key", model="qwen/qwen-max", base_url=None)
+            save_provider(db, "openai-chat", api_key="test-key", model="qwen/qwen-max", base_url=None)
 
     @classmethod
     def tearDownClass(cls):
@@ -65,8 +65,8 @@ class PlannerTestCase(unittest.TestCase):
         with self.sessions.begin() as db:
             item = PlannerSession(
                 application_id=self.application_id,
-                provider="qwen",
-                llm_snapshot=snapshot_for(db, "qwen"),
+                provider="openai-chat",
+                llm_snapshot=snapshot_for(db, "openai-chat"),
                 resume_snapshot="有 Python 项目经验",
                 jd_snapshot="熟悉 Python 和数据库",
                 intel_snapshot=[],

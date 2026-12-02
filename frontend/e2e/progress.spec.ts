@@ -92,8 +92,34 @@ test("briefing preserves its snapshot while showing current and deleted states",
   await page.goto("/daily-briefings");
   await expect(page.getByText("当前：已完成")).toBeVisible();
   await expect(page.getByText(/历史笔试.*临期/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "历史笔试" })).toHaveAttribute("href", "/timeline?focus=1");
   expect((await request.delete("/api/applications/1")).status()).toBe(204);
   await page.reload();
   await expect(page.getByText("原记录已删除")).toBeVisible();
   await expect(page.getByText(/历史笔试.*临期/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "历史笔试" })).toHaveCount(0);
+});
+
+test("older briefings reach the timeline outside its first page and open the linked practice", async ({ page, request }) => {
+  const seeded = await request.post("/__test/briefing-history");
+  expect(seeded.ok()).toBe(true);
+  const { node_id, task_id, today, old_date } = await seeded.json();
+  const firstTimelinePage = await (await request.get("/api/timeline?page_size=12")).json();
+  expect(firstTimelinePage.items.some((item: { id: number }) => item.id === node_id)).toBe(false);
+  await page.goto("/daily-briefings");
+  await expect(page.getByText("已保存 32 份简报", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect(page.getByRole("heading", { name: `${old_date} 简报` })).toBeVisible();
+  await expect(page.getByRole("button", { name: "下一页" })).toBeDisabled();
+  await page.getByRole("link", { name: "历史简报中的面试" }).click();
+  await expect(page.locator(`#timeline-node-${node_id}.is-focused`)).toBeVisible();
+  await page.goBack();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("link", { name: "历史简报中的练习" }).click();
+  await expect(page).toHaveURL(new RegExp(`/practice/${task_id}$`));
+  await expect(page.getByRole("heading", { name: "历史简报中的练习" })).toBeVisible();
+  await page.goBack();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await page.getByRole("button", { name: "查看今日简报" }).click();
+  await expect(page.getByRole("heading", { name: `${today} 简报` })).toBeVisible();
 });

@@ -3,6 +3,7 @@ import { ArrowLeft, Briefcase, FloppyDisk } from "@phosphor-icons/react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api } from "../api";
+import { MomentActionButton } from "../components/MomentAction";
 import { StatusRail } from "../components/StatusRail";
 import { clearDraft, loadDraft, saveDraft } from "../drafts";
 import { toApiDate, toShanghaiInput } from "../format";
@@ -173,10 +174,10 @@ export function ApplicationFormPage() {
             <Link className="button ghost" to="/applications">
               取消
             </Link>
-            <button className="button primary" disabled={saving} type="submit">
+            <MomentActionButton disabled={saving} type="submit">
               <FloppyDisk size={17} weight="bold" aria-hidden="true" />
               {saving ? "正在保存…" : "保存投递"}
-            </button>
+            </MomentActionButton>
           </div>
         </form>
 

@@ -5,7 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Annotated
 
-from app.models import NODE_STATUS, NODE_TYPE, PARSE_SESSION_STATUS
+from app.models import LLM_PROVIDER_NAMES, NODE_STATUS, NODE_TYPE, PARSE_SESSION_STATUS
 from app.parsing import NoticeExtraction, TimeMode
 from app.schemas import ApplicationRead, Name, PositiveId
 
@@ -13,7 +13,7 @@ NodeType = Literal[*NODE_TYPE]
 NodeStatus = Literal[*NODE_STATUS]
 ParseSessionStatus = Literal[*PARSE_SESSION_STATUS]
 RawNoticeText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-Provider = Literal["qwen", "openai", "anthropic", "deepseek"]
+Provider = Literal[*LLM_PROVIDER_NAMES]
 
 
 class ParseSessionCreate(BaseModel):

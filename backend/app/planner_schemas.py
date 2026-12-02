@@ -5,10 +5,10 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 from typing_extensions import Annotated
 
-from app.models import PLANNER_SESSION_STATUS, PREPARATION_TASK_STATUS
+from app.models import LLM_PROVIDER_NAMES, PLANNER_SESSION_STATUS, PREPARATION_TASK_STATUS
 from app.schemas import ApplicationRead, PositiveId
 
-Provider = Literal["qwen", "openai", "anthropic", "deepseek"]
+Provider = Literal[*LLM_PROVIDER_NAMES]
 PlannerSessionStatus = Literal[*PLANNER_SESSION_STATUS]
 PreparationTaskStatus = Literal[*PREPARATION_TASK_STATUS]
 PreparationCategory = Literal["八股", "简历内容"]

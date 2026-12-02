@@ -1,8 +1,9 @@
-import { ArrowRight, CalendarDots, ChartBar } from "@phosphor-icons/react";
+import { ArrowRight, CalendarDots, CaretRight, ClipboardText, Plus } from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
+import { MomentActionLink } from "../components/MomentAction";
 import { compareDashboardFeed } from "../dashboardFeed";
 import { formatDateTime } from "../format";
 import type { Dashboard, DashboardFeedItem } from "../types";
@@ -42,6 +43,13 @@ export function DashboardPage() {
   const maxCount = activePipeline.reduce((max, bucket) => Math.max(max, bucket.count), 0);
   const attentionCount = timelineFeed.filter((item) => item.alert_types.length > 0).length;
   const nextFeed = [...feed].sort(compareDashboardFeed);
+  const [primaryRecommendation, ...otherRecommendations] = data?.recommendations ?? [];
+  const featuredNodeId = primaryRecommendation?.kind === "timeline" && primaryRecommendation.scheduled_at
+    ? primaryRecommendation.id
+    : null;
+  const agendaItems = nextFeed
+    .filter((item) => item.kind === "timeline" && item.scheduled_at && item.id !== featuredNodeId)
+    .slice(0, 3);
 
   function feedLink(item: DashboardFeedItem): string {
     return item.kind === "preparation" && item.task_id
@@ -63,82 +71,159 @@ export function DashboardPage() {
   }
 
   return (
-    <section>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">进度与关键节点</span>
-          <h1>求职总览</h1>
-          <p>把待练习行动和即将到来的求职节点放在同一条接下来时间流里。</p>
-        </div>
+    <section className="dashboard-page">
+      <div className="page-heading dashboard-heading">
+        <h1>求职总览</h1>
+        <MomentActionLink to="/applications/new"><Plus size={17} weight="bold" aria-hidden="true" />新增投递</MomentActionLink>
       </div>
 
       {error && <div className="notice error" role="alert">{error}</div>}
-
       {loading ? (
         <div className="panel loading-state" aria-label="正在读取总览数据">
           <span className="skeleton" /><span className="skeleton" /><span className="skeleton" />
         </div>
-      ) : (
-        <div className="dashboard-content dashboard-overview-grid">
-          <section className="panel dashboard-panel dashboard-metrics-card">
-            <div className="section-title dashboard-card-heading">
-              <CalendarDots size={20} weight="duotone" aria-hidden="true" />
-              <div><h2>当前关注</h2><span>优先处理最需要你动作的事项</span></div>
-            </div>
-            <div className="dashboard-metric-grid" aria-label="求职总览摘要">
-              <div className="dashboard-stat"><span>全部投递</span><strong>{totalApplications}</strong><small>条记录</small></div>
-              <div className="dashboard-stat"><span>待练习</span><strong>{preparationFeed.length}</strong><small>个行动</small></div>
-              <div className="dashboard-stat dashboard-stat-attention"><span>需关注</span><strong>{attentionCount}</strong><small>个节点</small></div>
-            </div>
-            <Link className="dashboard-card-link dashboard-metrics-link" to="/timeline">查看完整日程 <ArrowRight size={15} aria-hidden="true" /></Link>
-          </section>
-
-          <section className="panel dashboard-panel dashboard-next-card">
-            <div className="section-title dashboard-card-heading">
-              <CalendarDots size={20} weight="duotone" aria-hidden="true" />
-              <div><h2>接下来</h2><span>{nextFeed.length ? `${nextFeed.length} 项待处理事项` : "当前没有待处理事项"}</span></div>
-              <Link className="dashboard-card-link" to="/planner">管理学习计划 <ArrowRight size={15} aria-hidden="true" /></Link>
-            </div>
-            <section className="dashboard-recommendations" aria-label="建议先做">
-              <h3>建议先做</h3>
-              {data?.recommendations.length ? <ol>{data.recommendations.map((item) => <li key={`${item.kind}-${item.id}`}>
-                <Link to={feedLink(item)}><strong>{item.title}</strong><span>{item.company_name} · {item.position_title}</span><small>{item.reason.label}</small></Link>
-              </li>)}</ol> : <p className="quiet-empty">当前没有需要推荐的事项。</p>}
-            </section>
-            {nextFeed.length > 0 && <h3 className="dashboard-all-tasks">全部待办</h3>}
-            {nextFeed.length ? (
-              <div className="dashboard-feed-list">
-                {nextFeed.map((item) => item.kind === "preparation" ? (
-                  <article className="dashboard-feed-row dashboard-feed-preparation" key={`preparation-${item.id}`}>
-                    <div className="dashboard-feed-marker" aria-hidden="true">练</div>
-                    <div className="dashboard-feed-main"><div className="dashboard-feed-heading"><strong>{item.title}</strong><span className="dashboard-feed-kind">{item.category}</span></div><span>{item.company_name} · {item.position_title}</span></div>
-                    <div className="dashboard-feed-meta">{item.scheduled_at ? <strong>{formatDateTime(item.scheduled_at)}</strong> : <small>未安排时间</small>}<span className={`priority-chip priority-${item.priority ?? 3}`}>{priorityLabel(item.priority)}</span><small>待练习</small></div>
-                    <div className="dashboard-feed-actions"><Link className="dashboard-feed-open" to={feedLink(item)}>进入练习 <ArrowRight size={15} aria-hidden="true" /></Link><button className="button ghost compact-button danger-button" type="button" onClick={() => void removeTask(item.task_id ?? item.id)} disabled={removingTaskId === (item.task_id ?? item.id)}>移出计划</button></div>
-                  </article>
-                ) : (
-                  <article className="dashboard-feed-row dashboard-feed-timeline" key={`timeline-${item.id}`}>
-                    <div className="dashboard-feed-marker" aria-hidden="true">事</div>
-                    <div className="dashboard-feed-main"><div className="dashboard-feed-heading"><strong>{item.title}</strong><span className="dashboard-feed-kind">{item.node_type ?? "求职节点"}</span></div><span>{item.company_name} · {item.position_title}</span></div>
-                    <div className="dashboard-feed-meta"><strong>{formatDateTime(item.scheduled_at)}</strong>{item.alert_types.map((alert) => <small className={`alert-chip ${alert === "逾期" || alert === "冲突" ? "alert-逾期" : "alert-临期"}`} key={alert}>{alert}</small>)}</div>
-                    <Link className="dashboard-feed-open" to={feedLink(item)}>查看节点 <ArrowRight size={15} aria-hidden="true" /></Link>
-                  </article>
-                ))}
-              </div>
-            ) : <div className="empty-state dashboard-empty"><span>先在备战中心选择行动，或确认招聘通知以生成求职节点。</span><Link to="/planner">去备战中心</Link></div>}
-          </section>
-
-          <section className="panel dashboard-panel dashboard-pipeline-card">
-            <div className="section-title dashboard-card-heading">
-              <ChartBar size={20} weight="duotone" aria-hidden="true" />
-              <div><h2>投递分布</h2><span>查看每个阶段当前有多少条投递</span></div>
-              <Link className="dashboard-card-link" to="/applications">查看投递台账 <ArrowRight size={15} aria-hidden="true" /></Link>
-            </div>
-            {totalApplications ? (
-              <div className="pipeline-list">
-                {activePipeline.map((bucket) => <div className="pipeline-row" key={bucket.status}><span className="pipeline-label">{bucket.status}</span><span className="pipeline-track"><i style={{ width: maxCount ? `${(bucket.count / maxCount) * 100}%` : "0%" }} /></span><span className="pipeline-count">{bucket.count}</span></div>)}
+      ) : data && (
+        <div className="dashboard-overview-grid">
+          <section className="dashboard-focus" aria-labelledby="dashboard-priority">
+            <h2 id="dashboard-priority">建议先做</h2>
+            {primaryRecommendation ? (
+              <div className="dashboard-focus-content">
+                <div className="dashboard-focus-main">
+                  <h3>{primaryRecommendation.title}</h3>
+                  <p>{primaryRecommendation.company_name} · {primaryRecommendation.position_title}</p>
+                  <p className="dashboard-focus-reason">{primaryRecommendation.reason.label}</p>
+                </div>
+                <div className="dashboard-focus-actions">
+                  <dl className="dashboard-focus-schedule">
+                    <dt><CalendarDots size={15} weight="duotone" aria-hidden="true" />安排时间</dt>
+                    <dd>{primaryRecommendation.scheduled_at
+                      ? <time dateTime={primaryRecommendation.scheduled_at}>{formatDateTime(primaryRecommendation.scheduled_at)}</time>
+                      : "未安排时间"}</dd>
+                  </dl>
+                  <MomentActionLink className="dashboard-focus-link" to={feedLink(primaryRecommendation)}>
+                    {primaryRecommendation.kind === "preparation" ? "进入练习" : "查看节点"} <ArrowRight size={16} aria-hidden="true" />
+                  </MomentActionLink>
+                </div>
               </div>
             ) : (
-              <div className="empty-state dashboard-empty"><ChartBar size={36} weight="duotone" aria-hidden="true" /><strong>还没有投递记录</strong><span>先到 <Link to="/applications/new">新增投递</Link> 记录第一条。</span></div>
+              <div className="dashboard-focus-main">
+                <h3>当前没有需要推荐的事项。</h3>
+                <p>到备战中心安排练习，或在求职地图查看招聘日程。</p>
+              </div>
+            )}
+            {otherRecommendations.length > 0 && (
+              <details className="dashboard-more-recommendations">
+                <summary><CaretRight size={14} aria-hidden="true" />其他建议（{otherRecommendations.length}）</summary>
+                <ul className="dashboard-recommendations">
+                  {otherRecommendations.map((item) => (
+                    <li key={item.kind + "-" + item.id}>
+                      <Link to={feedLink(item)}>
+                        <strong>{item.title}</strong><span>{item.reason.label}</span><CaretRight size={14} aria-hidden="true" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </section>
+
+          <section className="dashboard-agenda" aria-labelledby="dashboard-agenda-title">
+            <div className="dashboard-section-heading">
+              <h2 id="dashboard-agenda-title">近期日程</h2>
+              <Link className="dashboard-card-link" to="/timeline">查看完整日程 <CaretRight size={14} aria-hidden="true" /></Link>
+            </div>
+            {agendaItems.length ? (
+              <ul className="dashboard-agenda-list">
+                {agendaItems.map((item) => {
+                  const dateTime = formatDateTime(item.scheduled_at);
+                  const [date, , time] = dateTime.split(" ");
+                  return (
+                    <li key={item.id}>
+                      <Link to={feedLink(item)}>
+                        <time dateTime={item.scheduled_at ?? undefined} aria-label={dateTime}>{date}<small>{time}</small></time>
+                        <span><strong>{item.title}</strong><small>{item.company_name}</small></span>
+                        <CaretRight size={16} aria-hidden="true" />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="dashboard-agenda-empty">{featuredNodeId === null ? "暂无已安排的招聘日程。" : "暂无其他近期日程。"}</p>}
+          </section>
+
+          <aside className="dashboard-progress" aria-label="投递和备战进度">
+            <section aria-labelledby="dashboard-progress-title">
+              <h2 id="dashboard-progress-title">进度概览</h2>
+              <dl className="dashboard-metric-grid">
+                <div className="dashboard-stat dashboard-stat-total"><dt>全部投递</dt><dd>{totalApplications}<small>条记录</small></dd></div>
+                <div className="dashboard-stat"><dt>待练习</dt><dd>{preparationFeed.length}<small>个行动</small></dd></div>
+                <div className={"dashboard-stat" + (attentionCount ? " dashboard-stat-attention" : "")}><dt>需关注</dt><dd>{attentionCount}<small>个节点</small></dd></div>
+              </dl>
+            </section>
+
+            <section className="dashboard-pipeline-card" aria-labelledby="dashboard-pipeline">
+              <div className="dashboard-section-heading">
+                <h2 id="dashboard-pipeline">投递分布</h2>
+                <Link className="dashboard-card-link" to="/applications">查看投递台账 <CaretRight size={14} aria-hidden="true" /></Link>
+              </div>
+              {activePipeline.length ? (
+                <ul className="pipeline-list">
+                  {activePipeline.map((bucket) => (
+                    <li className="pipeline-row" key={bucket.status}>
+                      <span className="pipeline-label">{bucket.status}</span>
+                      <span className="pipeline-track" aria-hidden="true"><i style={{ width: (bucket.count / maxCount) * 100 + "%" }} /></span>
+                      <span className="pipeline-count">{bucket.count}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="dashboard-pipeline-empty">还没有投递记录</p>}
+            </section>
+          </aside>
+
+          <section className="dashboard-next-card" aria-labelledby="dashboard-queue">
+            <div className="dashboard-section-heading">
+              <div><h2 id="dashboard-queue">全部待办</h2><p>{nextFeed.length ? nextFeed.length + " 项待处理事项" : "当前没有待处理事项"}</p></div>
+              <Link className="dashboard-card-link" to="/planner">管理学习计划 <CaretRight size={14} aria-hidden="true" /></Link>
+            </div>
+            {nextFeed.length ? (
+              <div className="dashboard-feed-list">
+                <div className="dashboard-feed-columns" aria-hidden="true"><span>事项</span><span>安排与状态</span><span>操作</span></div>
+                {nextFeed.map((item) => {
+                  const isPractice = item.kind === "preparation";
+                  return (
+                    <article className="dashboard-feed-row" key={item.kind + "-" + item.id}>
+                      <div className="dashboard-feed-main">
+                        <div className={"dashboard-feed-marker" + (isPractice ? "" : " is-timeline")}>
+                          {isPractice ? <ClipboardText size={18} weight="duotone" aria-hidden="true" /> : <CalendarDots size={18} weight="duotone" aria-hidden="true" />}
+                        </div>
+                        <div>
+                          <strong>{item.title}</strong>
+                          <span>{item.company_name} · {item.position_title}</span>
+                          <small>{isPractice ? item.category : item.node_type ?? "求职节点"}</small>
+                        </div>
+                      </div>
+                      <div className="dashboard-feed-meta">
+                        {item.scheduled_at ? <time dateTime={item.scheduled_at}>{formatDateTime(item.scheduled_at)}</time> : <span>未安排时间</span>}
+                        <div className="dashboard-feed-status">
+                          {isPractice
+                            ? <><span>待练习</span><span className={"priority-chip priority-" + (item.priority ?? 3)}>{priorityLabel(item.priority)}</span></>
+                            : item.alert_types.map((alert) => <span className={"alert-chip " + (alert === "逾期" || alert === "冲突" ? "alert-逾期" : "alert-临期")} key={alert}>{alert}</span>)}
+                        </div>
+                      </div>
+                      <div className="dashboard-feed-actions">
+                        <Link className="dashboard-card-link" to={feedLink(item)}>{isPractice ? "进入练习" : "查看节点"} <CaretRight size={14} aria-hidden="true" /></Link>
+                        {isPractice && <button className="button ghost compact-button danger-button" type="button" onClick={() => void removeTask(item.task_id ?? item.id)} disabled={removingTaskId === (item.task_id ?? item.id)}>移出计划</button>}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="empty-state dashboard-empty">
+                <CalendarDots size={28} weight="duotone" aria-hidden="true" />
+                <span>先在备战中心选择行动，或确认招聘通知以生成求职节点。</span>
+                <Link className="dashboard-card-link" to="/planner">去备战中心 <CaretRight size={14} aria-hidden="true" /></Link>
+              </div>
             )}
           </section>
         </div>

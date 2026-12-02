@@ -152,7 +152,8 @@ try {
     $restored = Invoke-RestMethod -Uri ($url + '/api/applications/' + $application.id) -NoProxy
     if ($restored.position.company.name -ne '升级验收示例公司') { throw '升级后数据不一致' }
     $providers = Invoke-RestMethod -Uri ($url + '/api/llm/providers') -NoProxy
-    if (($providers | Where-Object name -eq qwen).api_key_masked -ne $saved.api_key_masked) { throw '升级后模型配置不一致' }
+    $migrated = $providers | Where-Object name -eq 'openai-chat'
+    if ($migrated.api_key_masked -ne $saved.api_key_masked -or $migrated.model -ne 'qwen-max' -or $migrated.base_url -ne 'https://dashscope.aliyuncs.com/compatible-mode/v1') { throw '升级后模型配置不一致' }
     $history = Invoke-RestMethod -Uri ($url + '/api/applications/' + $application.id + '/stage-history') -NoProxy
     if ($history.items.Count -ne 0) { throw '升级伪造了历史阶段记录' }
     Stop-TestApp
@@ -161,8 +162,8 @@ try {
     $url = Start-TestApp
     $markerBody = @{ company_name='备份后新增标记'; position_title='应在恢复后消失'; status='已投递' } | ConvertTo-Json
     $marker = Invoke-RestMethod -Uri ($url + '/api/applications') -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($markerBody)) -NoProxy
-    $changedProvider = @{ api_key='synthetic-marker-changed-9876'; model='qwen/qwen-max' } | ConvertTo-Json
-    Invoke-RestMethod -Uri ($url + '/api/llm/providers/qwen') -Method Put -ContentType 'application/json' -Body $changedProvider -NoProxy | Out-Null
+    $changedProvider = @{ api_key='synthetic-marker-changed-9876'; model='qwen-max'; base_url=$migrated.base_url } | ConvertTo-Json
+    Invoke-RestMethod -Uri ($url + '/api/llm/providers/openai-chat') -Method Put -ContentType 'application/json' -Body $changedProvider -NoProxy | Out-Null
     Stop-TestApp
     Invoke-BackupTool @('restore',('"' + $backup + '"'),'--confirm','--replace-secret')
     $url = Start-TestApp
@@ -171,7 +172,8 @@ try {
     $afterRestoreList = Invoke-RestMethod -Uri ($url + '/api/applications') -NoProxy
     if (@($afterRestoreList.items | Where-Object id -eq $marker.id).Count -ne 0) { throw '恢复未撤回备份后的合成数据' }
     $providers = Invoke-RestMethod -Uri ($url + '/api/llm/providers') -NoProxy
-    if (($providers | Where-Object name -eq qwen).api_key_masked -ne $saved.api_key_masked) { throw '备份恢复后加密配置不一致' }
+    $restoredProvider = $providers | Where-Object name -eq 'openai-chat'
+    if ($restoredProvider.api_key_masked -ne $saved.api_key_masked -or $restoredProvider.model -ne $migrated.model -or $restoredProvider.base_url -ne $migrated.base_url) { throw '备份恢复后模型配置不一致' }
     Stop-TestApp
     @{ status='passed'; installation=$true; upgrade=$true; data_preserved=$true; config_preserved=$true; backup_restore=$true; process_cleanup=$true; baseline_cluster_bootstrap="bundled initdb (v0.1.9 elevated-directory permission workaround)" } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $TestRoot 'acceptance.json') -Encoding utf8
     $global:LASTEXITCODE = 0

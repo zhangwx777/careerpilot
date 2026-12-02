@@ -36,7 +36,7 @@ from app.llm.prompts import CHAT_PROMPT_VERSION, CHAT_SYSTEM_PROMPT, IMAGE_EXTRA
 from app.llm.provider import LlmCallError, chat
 from app.llm.budget import BudgetExceeded, execution_budget
 from app.llm.structured import StructuredOutputError, complete_structured, parse_structured
-from app.models import AgentRun, Application, Company, IntelChatMessage, IntelSession, InterviewIntel, LlmProviderConfig, Position, TimelineNode
+from app.models import AgentRun, Application, Company, IntelChatMessage, IntelSession, InterviewIntel, LLM_PROVIDER_NAMES, LlmProviderConfig, Position, TimelineNode
 from app.schemas import ApplicationRead, PositiveId
 from app.task_queue import (
     TaskQueueUnavailable,
@@ -48,7 +48,7 @@ from app.task_queue import (
 
 router = APIRouter(prefix="/api")
 DbSession = Annotated[Session, Depends(get_db)]
-Provider = Literal["qwen", "openai", "anthropic", "deepseek"]
+Provider = Literal[*LLM_PROVIDER_NAMES]
 Page = Annotated[int, Query(ge=1)]
 PageSize = Annotated[int, Query(ge=1, le=100)]
 logger = logging.getLogger(__name__)

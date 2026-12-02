@@ -25,10 +25,9 @@ from app.models import LLM_PROVIDER_NAMES, LlmProviderConfig, LlmSettings
 
 
 PROVIDER_META = {
-    "openai": {"label": "OpenAI", "description": "通用对话与结构化分析"},
-    "anthropic": {"label": "Anthropic", "description": "长文本推理与面试分析"},
-    "deepseek": {"label": "DeepSeek", "description": "中文技术分析与备战"},
-    "qwen": {"label": "Qwen", "description": "中文通知与图片识别"},
+    "openai-chat": {"label": "OpenAI Chat 兼容", "description": "OpenAI Chat Completions 及其兼容网关（DeepSeek/Qwen/多数中转站）"},
+    "openai-responses": {"label": "OpenAI Responses", "description": "OpenAI Responses API"},
+    "anthropic": {"label": "Anthropic Messages", "description": "Anthropic 原生 Messages 接口"},
 }
 
 
@@ -181,10 +180,9 @@ def get_effective_config(db: Session | None, provider: str) -> dict:
 
 
 _MODEL_ENDPOINTS = {
-    "openai": "https://api.openai.com/v1/models",
+    "openai-chat": "https://api.openai.com/v1/models",
+    "openai-responses": "https://api.openai.com/v1/models",
     "anthropic": "https://api.anthropic.com/v1/models",
-    "deepseek": "https://api.deepseek.com/models",
-    "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1/models",
 }
 
 
@@ -315,7 +313,9 @@ def config_from_snapshot(token: str | None, db: Session | None, provider: str) -
         snapshot = ProviderSnapshot(**payload)
     except (TypeError, KeyError, json.JSONDecodeError) as exc:
         raise LlmConfigError("模型任务配置快照无效") from exc
-    validate_provider(snapshot.provider)
+    # 在格式键迁移前排队的任务保留原厂商路由与密钥。
+    if snapshot.provider not in ("openai", "deepseek", "qwen"):
+        validate_provider(snapshot.provider)
     if snapshot.provider != provider:
         raise LlmConfigError("模型任务配置与 provider 不一致")
     return {

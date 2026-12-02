@@ -1,36 +1,81 @@
 import {
-  CalendarDots,
-  ListChecks,
-  MagicWand,
-  Brain,
-  ClipboardText,
-  ClockCounterClockwise,
-  ShieldCheck,
-  Gauge,
-  SlidersHorizontal,
   ArrowsLeftRight,
+  ChatsTeardrop,
+  ClipboardText,
+  Compass,
+  Folders,
+  MapTrifold,
+  NewspaperClipping,
+  Scan,
+  ShieldCheck,
+  SlidersHorizontal,
 } from "@phosphor-icons/react";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 
+import { loadDraft } from "../drafts";
 import { UpdateBadge } from "./UpdateBadge";
 
 const links = [
-  { to: "/dashboard", label: "求职总览", icon: Gauge, group: "总览" },
-  { to: "/applications", label: "投递台账", icon: ListChecks, group: "记录" },
-  { to: "/smart-entry", label: "智能录入", icon: MagicWand, group: "记录" },
-  { to: "/timeline", label: "求职地图", icon: CalendarDots, group: "记录" },
-  { to: "/intel", label: "面经情报", icon: Brain, group: "分析" },
+  { to: "/dashboard", label: "求职总览", icon: Compass, group: "总览" },
+  { to: "/applications", label: "投递台账", icon: Folders, group: "记录" },
+  { to: "/smart-entry", label: "智能录入", icon: Scan, group: "记录" },
+  { to: "/timeline", label: "求职地图", icon: MapTrifold, group: "记录" },
+  { to: "/intel", label: "面经情报", icon: ChatsTeardrop, group: "分析" },
   { to: "/planner", label: "备战中心", icon: ClipboardText, group: "分析" },
-  { to: "/daily-briefings", label: "每日简报", icon: ClockCounterClockwise, group: "分析" },
+  { to: "/daily-briefings", label: "每日简报", icon: NewspaperClipping, group: "分析" },
   { to: "/settings", label: "模型设置", icon: SlidersHorizontal, group: "工作区" },
 ];
 
+const appearanceKey = "careerpilot:appearance";
+const defaultAppearance = { glass: "soft", wallpaper: "standard" };
+const glassModes = ["clear", "soft", "solid"];
+const wallpaperModes = ["prominent", "standard", "subtle"];
+
 export function Layout() {
+  const desktopNavRef = useRef<HTMLElement>(null);
   const mobileNavRef = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
+  // Honor choices saved when the workspace exposed appearance controls.
+  const [appearance] = useState(() => {
+    const saved = loadDraft(window.localStorage, appearanceKey, defaultAppearance);
+    return {
+      glass: glassModes.includes(saved?.glass) ? saved.glass : defaultAppearance.glass,
+      wallpaper: wallpaperModes.includes(saved?.wallpaper) ? saved.wallpaper : defaultAppearance.wallpaper,
+    };
+  });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const nav = desktopNavRef.current;
+    if (!nav) return;
+
+    const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!active) {
+      nav.removeAttribute("data-indicator-ready");
+      return;
+    }
+
+    const positionIndicator = (animate: boolean) => {
+      if (!nav.clientWidth) return;
+      const top = `${active.getBoundingClientRect().top - nav.getBoundingClientRect().top}px`;
+      const height = `${active.offsetHeight}px`;
+      const ready = nav.hasAttribute("data-indicator-ready");
+      if (ready && top === nav.style.getPropertyValue("--nav-indicator-top") && height === nav.style.getPropertyValue("--nav-indicator-height")) return;
+
+      nav.toggleAttribute("data-indicator-animate", animate && ready);
+      nav.style.setProperty("--nav-indicator-top", top);
+      nav.style.setProperty("--nav-indicator-height", height);
+      nav.setAttribute("data-indicator-ready", "");
+    };
+
+    positionIndicator(true);
+    const observer = new ResizeObserver(() => positionIndicator(false));
+    observer.observe(nav);
+    observer.observe(active);
+    return () => observer.disconnect();
+  }, [pathname]);
+
+  useLayoutEffect(() => {
     const nav = mobileNavRef.current;
     if (!nav) return;
     const revealActive = () => {
@@ -45,8 +90,8 @@ export function Layout() {
   }, [pathname]);
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar glass-surface">
+    <div className="app-shell" data-glass={appearance.glass} data-wallpaper={appearance.wallpaper}>
+      <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true"><img src="/brand-mark.png" alt="" /></span>
           <div>
@@ -54,15 +99,16 @@ export function Layout() {
               <strong>职航</strong>
               <UpdateBadge />
             </div>
-            <span>CareerPilot · 求职决策工作台</span>
+            <span>CareerPilot</span>
           </div>
         </div>
-        <nav className="main-nav" aria-label="主导航">
+        <nav ref={desktopNavRef} className="main-nav" aria-label="主导航">
+          <span className="nav-indicator" aria-hidden="true" />
           {links.map(({ icon: Icon, group, ...link }, index) => (
             <div className="nav-group" key={link.to}>
               {(index === 0 || links[index - 1].group !== group) && <span className="nav-group-label">{group}</span>}
               <NavLink to={link.to}>
-                <Icon size={20} weight="duotone" aria-hidden="true" />
+                <span className="nav-module-icon" aria-hidden="true"><Icon size={17} weight="duotone" /></span>
                 {link.label}
               </NavLink>
             </div>
@@ -70,14 +116,11 @@ export function Layout() {
         </nav>
         <div className="sidebar-note">
           <ShieldCheck size={20} weight="duotone" aria-hidden="true" />
-          <div>
-            <strong>数据留在本地</strong>
-            <small>记录进展，决定权始终在你</small>
-          </div>
+          <span>数据留在本地</span>
         </div>
       </aside>
       <div className="workspace">
-        <header className="mobile-header glass-surface">
+        <header className="mobile-header navigation-glass">
           <div className="brand compact">
             <span className="brand-mark" aria-hidden="true"><img src="/brand-mark.png" alt="" /></span>
             <strong>职航</strong>
@@ -85,7 +128,7 @@ export function Layout() {
           <nav ref={mobileNavRef} aria-label="移动端导航">
             {links.map(({ icon: Icon, ...link }) => (
               <NavLink key={link.to} to={link.to}>
-                <Icon size={18} weight="duotone" aria-hidden="true" />
+                <Icon size={18} aria-hidden="true" />
                 {link.label}
               </NavLink>
             ))}

@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api } from "../api";
 import { StatusBadge } from "../components/DesignPrimitives";
+import { useRequestScope } from "../hooks/useRequestScope";
 import type { LlmRoleName, LlmRoles, ProviderConfigInput, ProviderOption, SearchConfig } from "../types";
 
 type FormState = { api_key: string; model: string; base_url: string };
@@ -36,25 +37,29 @@ function sourceLabel(item: ProviderOption) {
   return item.source === "database" ? "已保存" : "默认";
 }
 
-const KNOWN_PROVIDER_HOSTS: Record<string, string[]> = {
-  openai: ["api.openai.com"],
+// 按 API 格式族归类已知域名：anthropic 走 Anthropic Messages，其余走 OpenAI 兼容。
+const KNOWN_FORMAT_HOSTS: Record<string, string[]> = {
   anthropic: ["api.anthropic.com"],
-  deepseek: ["api.deepseek.com"],
-  qwen: ["dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"],
+  openai: ["api.openai.com", "api.deepseek.com", "dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"],
 };
+const FORMAT_FAMILY_LABEL: Record<string, string> = { anthropic: "Anthropic Messages", openai: "OpenAI 兼容" };
 
-function providerForBaseUrl(baseUrl: string): string | null {
+function familyForBaseUrl(baseUrl: string): string | null {
   try {
     const hostname = new URL(baseUrl).hostname.toLowerCase();
-    return Object.entries(KNOWN_PROVIDER_HOSTS).find(([, hosts]) => hosts.includes(hostname))?.[0] ?? null;
+    return Object.entries(KNOWN_FORMAT_HOSTS).find(([, hosts]) => hosts.includes(hostname))?.[0] ?? null;
   } catch {
     return null;
   }
 }
 
+function familyForProvider(name: string): string {
+  return name === "anthropic" ? "anthropic" : "openai";
+}
+
 export function SettingsPage() {
   const [providers, setProviders] = useState<ProviderOption[]>([]);
-  const [selected, setSelected] = useState("openai");
+  const [selected, setSelected] = useState("openai-chat");
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [showKey, setShowKey] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -77,7 +82,17 @@ export function SettingsPage() {
     [providers, selected],
   );
   const configuredProviders = useMemo(() => providers.filter((item) => item.configured), [providers]);
-  const endpointProvider = useMemo(() => providerForBaseUrl(form.base_url), [form.base_url]);
+  const endpointFamily = useMemo(() => familyForBaseUrl(form.base_url), [form.base_url]);
+  const catalogueConnection = useMemo(
+    () => ({ selected, apiKey: form.api_key, baseUrl: form.base_url }),
+    [selected, form.api_key, form.base_url],
+  );
+  const captureCatalogue = useRequestScope(catalogueConnection);
+
+  useEffect(() => {
+    setAvailableModels([]);
+    setLoadingModels(false);
+  }, [catalogueConnection]);
 
   function applyProviders(items: ProviderOption[]) {
     setProviders(items);
@@ -102,7 +117,6 @@ export function SettingsPage() {
     if (!item) return;
     setSelected(name);
     setForm(formFromProvider(item));
-    setAvailableModels([]);
     setShowKey(false);
     setMessage("");
     setError("");
@@ -122,18 +136,21 @@ export function SettingsPage() {
 
   async function loadModels() {
     if (!selectedProvider) return;
+    const isCurrent = captureCatalogue();
     setLoadingModels(true); setError(""); setMessage("");
     try {
       const result = await api.providers.models(selectedProvider.name, {
         api_key: form.api_key.trim() || undefined,
         base_url: form.base_url.trim() || null,
       });
+      if (!isCurrent()) return;
       setAvailableModels(result.models);
-      if (!result.models.includes(form.model)) setForm((current) => ({ ...current, model: "" }));
       setMessage(`已读取 ${result.models.length} 个可用模型。`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "读取模型目录失败");
-    } finally { setLoadingModels(false); }
+      if (isCurrent()) setError(reason instanceof Error ? reason.message : "读取模型目录失败");
+    } finally {
+      if (isCurrent()) setLoadingModels(false);
+    }
   }
 
   async function save() {
@@ -156,7 +173,7 @@ export function SettingsPage() {
       const result = await api.providers.test(selectedProvider.name, payload());
       if (result.ok) setMessage(`${result.message}${result.latency_ms ? ` · ${result.latency_ms} ms` : ""}`);
       else setError(result.message);
-      applyProviders(await api.providers.list());
+      setProviders(await api.providers.list());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "连接测试失败");
     } finally { setTesting(false); }
@@ -229,7 +246,7 @@ export function SettingsPage() {
       <div className="settings-layout">
         {selectedProvider && <section className="panel provider-settings" aria-label="模型连接配置">
           <div className="settings-toolbar">
-            <div><span className="eyebrow">模型连接</span><h2>供应商与连接参数</h2></div>
+            <div><span className="eyebrow">模型连接</span><h2>API 格式与连接参数</h2></div>
             <StatusBadge tone={selectedProvider.configured ? "ready" : "warning"}>
               {selectedProvider.validation_status === "已验证" ? <CheckCircle size={15} weight="fill" /> : <WarningCircle size={15} weight="fill" />}
               {statusLabel(selectedProvider)}
@@ -237,8 +254,8 @@ export function SettingsPage() {
           </div>
           <div className="provider-switcher">
             <div className="provider-select-row">
-              <label className="field-block"><span>供应商</span><select value={selectedProvider.name} onChange={(event) => chooseProvider(event.target.value)} aria-label="选择模型供应商">{providers.map((item) => <option key={item.name} value={item.name}>{item.label}{item.configured ? ` · ${item.model}` : " · 未配置"}</option>)}</select></label>
-              <p>供应商决定请求所用的接口协议；Base URL 可选，用来覆盖默认服务地址。</p>
+              <label className="field-block"><span>API 格式</span><select value={selectedProvider.name} onChange={(event) => chooseProvider(event.target.value)} aria-label="选择 API 格式">{providers.map((item) => <option key={item.name} value={item.name}>{item.label}{item.configured ? ` · ${item.model}` : " · 未配置"}</option>)}</select></label>
+              <p>每种格式可保存一个连接。使用兼容服务时，请填写该服务的 Base URL。</p>
             </div>
 
             <div className="configured-provider-list" aria-label="已配置模型">
@@ -264,7 +281,7 @@ export function SettingsPage() {
                     </button>
                   ))}
                 </div>
-              ) : <p className="configured-provider-empty">保存后，已配置的供应商和模型会显示在这里。</p>}
+              ) : <p className="configured-provider-empty">保存后，已配置的连接和模型会显示在这里。</p>}
             </div>
 
           </div>
@@ -283,19 +300,54 @@ export function SettingsPage() {
           </details>
 
           <div className="settings-fields">
-            <label className="field-block"><span>API Key</span><div className="secret-input"><input type={showKey ? "text" : "password"} value={form.api_key} onChange={(event) => input("api_key", event.target.value)} placeholder={selectedProvider.api_key_masked ? "留空以继续使用已保存的密钥" : "粘贴 API Key"} autoComplete="new-password" /><button type="button" onClick={() => setShowKey((value) => !value)} aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}>{showKey ? <EyeSlash size={18} /> : <Eye size={18} />}</button></div><small>保存后不会再次读取完整密钥。</small></label>
-            <label className="field-block"><span>Model</span><div className="model-picker"><select value={form.model} onChange={(event) => input("model", event.target.value)} disabled={loadingModels} required><option value="">{availableModels.length ? "选择可用模型" : "先读取可用模型"}</option>{form.model && !availableModels.includes(form.model) && <option value={form.model}>{form.model}</option>}{availableModels.map((model) => <option key={model} value={model}>{model}</option>)}</select><button className="button ghost" type="button" onClick={() => void loadModels()} disabled={loadingModels || saving || testing}><ArrowClockwise size={16} />{loadingModels ? "读取中…" : "读取模型"}</button></div><small>根据当前 API Key 和 Base URL 从供应商读取。</small></label>
-            <label className="field-block"><span>Base URL <em>可选</em></span><input value={form.base_url} onChange={(event) => input("base_url", event.target.value)} placeholder="留空使用所选供应商的默认地址" inputMode="url" /><small>自定义地址按所选供应商的接口协议调用；填写 API 根路径，不要填 /chat/completions。</small>{endpointProvider && endpointProvider !== selectedProvider.name && <small className="provider-endpoint-note" role="status">该地址属于 {providers.find((item) => item.name === endpointProvider)?.label ?? endpointProvider}。当前仍按 {selectedProvider.label} 的接口协议调用；如果地址提供兼容接口，可以继续使用。</small>}</label>
+            <div className="field-block">
+              <label htmlFor="provider-api-key">API Key</label>
+              <div className="secret-input">
+                <input id="provider-api-key" aria-describedby="provider-api-key-help" type={showKey ? "text" : "password"} value={form.api_key} onChange={(event) => input("api_key", event.target.value)} placeholder={selectedProvider.api_key_masked ? "留空以继续使用已保存的密钥" : "粘贴 API Key"} autoComplete="new-password" />
+                <button type="button" onClick={() => setShowKey((value) => !value)} aria-label={showKey ? "隐藏 API Key" : "显示 API Key"}>{showKey ? <EyeSlash size={18} /> : <Eye size={18} />}</button>
+              </div>
+              <small id="provider-api-key-help">保存后不会再次读取完整密钥。</small>
+            </div>
+            <div className="field-block">
+              <label htmlFor="provider-base-url">Base URL <em>可选</em></label>
+              <input id="provider-base-url" aria-describedby="provider-base-url-help" value={form.base_url} onChange={(event) => input("base_url", event.target.value)} placeholder="留空使用 OpenAI 或 Anthropic 的官方地址" inputMode="url" />
+              <small id="provider-base-url-help">填写服务的 API 根路径，例如 https://api.openai.com/v1。</small>
+              {endpointFamily && endpointFamily !== familyForProvider(selectedProvider.name) && <small className="provider-endpoint-note" role="status">该地址通常提供 {FORMAT_FAMILY_LABEL[endpointFamily]} 接口，但当前选择的是 {selectedProvider.label} 格式。如果地址同时兼容所选格式，可以继续使用；否则请改选匹配的格式。</small>}
+            </div>
+            <div className="field-block settings-model-field">
+              <label htmlFor="provider-model">Model</label>
+              <div className="model-picker">
+                <input
+                  id="provider-model"
+                  list={availableModels.length ? "provider-models" : undefined}
+                  aria-describedby="provider-model-help"
+                  value={form.model}
+                  onChange={(event) => input("model", event.target.value)}
+                  placeholder="输入模型 ID"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={200}
+                  required
+                />
+                <button className="button ghost" type="button" onClick={() => void loadModels()} disabled={loadingModels || saving || testing}><ArrowClockwise size={16} />{loadingModels ? "读取中…" : "读取模型"}</button>
+              </div>
+              <datalist id="provider-models">
+                {availableModels.map((model) => <option key={model} value={model} />)}
+              </datalist>
+              <small id="provider-model-help">可直接输入模型 ID，或读取模型目录后从下拉列表选择。</small>
+            </div>
           </div>
 
-          <p className="provider-test-help">连接测试会发送真实模型请求，并继续探测工具调用和流式能力。成功表示当前地址可按所选协议调用，不代表域名属于该供应商。</p>
-          <div className="provider-actions">
-            <button className="button" type="button" onClick={() => void test()} disabled={testing || saving}><PlugsConnected size={17} />{testing ? "测试中…" : "测试连接"}</button>
-            <button className="button primary" type="button" onClick={() => void save()} disabled={saving || testing || !form.model.trim()}><FloppyDisk size={17} />{saving ? "保存中…" : "保存配置"}</button>
-          </div>
-          <div className="provider-secondary-actions">
-            <button className="button ghost" type="button" onClick={() => void setDefault()} disabled={!selectedProvider.configured || selectedProvider.is_default}><Star size={16} />{selectedProvider.is_default ? "当前默认模型" : "设为默认"}</button>
-            {selectedProvider.source === "database" && <button className="button ghost danger-button" type="button" onClick={() => void remove()}><Trash size={16} />删除已保存配置</button>}
+          <p className="provider-test-help">连接测试会发送真实模型请求，并继续探测工具调用和流式能力。</p>
+          <div className="provider-action-bar">
+            <div className="provider-actions">
+              <button className="button" type="button" onClick={() => void test()} disabled={testing || saving}><PlugsConnected size={17} />{testing ? "测试中…" : "测试连接"}</button>
+              <button className="button primary" type="button" onClick={() => void save()} disabled={saving || testing || !form.model.trim()}><FloppyDisk size={17} />{saving ? "保存中…" : "保存配置"}</button>
+            </div>
+            <div className="provider-secondary-actions">
+              <button className="button ghost" type="button" onClick={() => void setDefault()} disabled={!selectedProvider.configured || selectedProvider.is_default}><Star size={16} />{selectedProvider.is_default ? "当前默认模型" : "设为默认"}</button>
+              {selectedProvider.source === "database" && <button className="button ghost danger-button" type="button" onClick={() => void remove()}><Trash size={16} />删除已保存配置</button>}
+            </div>
           </div>
         </section>}
         {roles && <details className="panel settings-disclosure" aria-label="使用场景设置">

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { clearDraft, clearTransientInputDrafts, loadDraft, loadSessionId, saveDraft, saveSessionId } from "./src/drafts.ts";
+import { clearDraft, clearTransientInputDrafts, intelContextDraftsKey, loadDraft, loadSessionId, saveDraft, saveSessionId } from "./src/drafts.ts";
 
 class MemoryStorage {
   private values = new Map<string, string>();
@@ -54,9 +54,11 @@ test("clears only paste drafts when the workspace starts", () => {
   const storage = new MemoryStorage();
   saveDraft(storage, "qiuzhao-agent:notice-raw", { rawText: "旧通知" });
   saveDraft(storage, "qiuzhao-agent:intel-draft", { paste: "旧面经" });
+  saveDraft(storage, intelContextDraftsKey, { 42: { paste: "此投递的面经草稿" } });
   saveDraft(storage, "qiuzhao-agent:planner-draft", { fileName: "resume.pdf" });
   clearTransientInputDrafts(storage);
   assert.equal(storage.getItem("qiuzhao-agent:notice-raw"), null);
   assert.equal(storage.getItem("qiuzhao-agent:intel-draft"), null);
+  assert.equal(storage.getItem(intelContextDraftsKey), null);
   assert.notEqual(storage.getItem("qiuzhao-agent:planner-draft"), null);
 });

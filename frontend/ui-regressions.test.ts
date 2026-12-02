@@ -81,12 +81,11 @@ test("practice owns completion and dashboard only links into it", () => {
   assert.doesNotMatch(dashboardPage, /item\.detail/);
 });
 
-test("dashboard keeps summary cards aligned and avoids stretched empty panels", () => {
+test("dashboard leads with recommended work before progress and the full task list", () => {
   assert.match(styles, /\.dashboard-overview-grid\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/s);
-  assert.match(styles, /\.dashboard-metric-grid\s*\{[^}]*grid-template-columns:\s*repeat\(3,/s);
-  assert.match(styles, /\.dashboard-empty\s*\{[^}]*min-height:\s*128px;/s);
-  assert.match(dashboardPage, /dashboard-metric-grid[\s\S]*dashboard-next-card[\s\S]*dashboard-pipeline-card/);
-  assert.match(dashboardPage, /dashboard-next-card/);
+  assert.match(styles, /\.dashboard-overview-grid\s*\{[^}]*align-items:\s*start;/s);
+  assert.match(dashboardPage, /dashboard-focus[\s\S]*dashboard-progress[\s\S]*dashboard-pipeline-card[\s\S]*dashboard-next-card/);
+  assert.match(dashboardPage, /recommendations \?\? \[\]/);
   assert.match(dashboardPage, /dashboard-card-link/);
   assert.doesNotMatch(dashboardPage, /主要阶段|dashboard-stat-stage/);
 });

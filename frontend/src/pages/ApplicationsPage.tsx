@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { CaretDown, PencilSimple, Plus, Trash, Tray } from "@phosphor-icons/react";
+import { Brain, CaretDown, ClipboardText, PencilSimple, Plus, Trash, Tray } from "@phosphor-icons/react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api";
 import { ContextBar } from "../components/DesignPrimitives";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { MomentActionLink } from "../components/MomentAction";
 import { Pagination } from "../components/Pagination";
 import { StatusRail } from "../components/StatusRail";
 import { ProgressCheck, StageHistory } from "../components/ProgressCheck";
@@ -73,10 +74,10 @@ export function ApplicationsPage() {
           <h1>投递台账</h1>
           <p>集中记录每一条投递及其当前进度。</p>
         </div>
-        <Link className="button primary" to="/applications/new">
-          <Plus size={18} weight="bold" aria-hidden="true" />
+        <MomentActionLink to="/applications/new">
+          <Plus size={17} weight="bold" aria-hidden="true" />
           新增投递
-        </Link>
+        </MomentActionLink>
       </div>
 
       <ContextBar className="filter-bar applications-filters">
@@ -170,6 +171,12 @@ export function ApplicationsPage() {
                     </select>
                   </div>
                   <div className="row-actions">
+                    <Link to={`/intel?application_id=${application.id}`}>
+                      <Brain size={15} aria-hidden="true" />面经
+                    </Link>
+                    <Link to={`/planner?application_id=${application.id}`}>
+                      <ClipboardText size={15} aria-hidden="true" />备战
+                    </Link>
                     <Link to={`/applications/${application.id}/edit`}>
                       <PencilSimple size={15} aria-hidden="true" />编辑
                     </Link>
