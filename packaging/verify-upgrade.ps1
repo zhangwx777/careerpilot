@@ -119,17 +119,15 @@ try {
     $env:CAREERPILOT_DATA_DIR = $dataRoot
     New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA, $env:APPDATA | Out-Null
     Install-TestApp $BaselineInstaller
-    # v0.1.9 precreates postgres as the elevated owner, then initdb's restricted
-    # token cannot chmod it on hosted Windows. Let the unmodified bundled initdb
-    # create the baseline cluster; seed all business data through the original API.
-    New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
-    & (Join-Path $installRoot 'runtime/postgresql/bin/initdb.exe') -D (Join-Path $dataRoot 'postgres') -L (Join-Path $installRoot 'runtime/postgresql/share') -U qiuzhao_app -A trust --encoding=UTF8 --no-locale
-    if ($LASTEXITCODE -ne 0) { throw '旧版测试库初始化失败' }
     $url = Start-TestApp
     $seed = @{ company_name='升级验收示例公司'; position_title='合成测试岗位'; jd_text='synthetic JD only'; status='已投递' } | ConvertTo-Json
     $application = Invoke-RestMethod -Uri ($url + '/api/applications') -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($seed)) -NoProxy
     $provider = @{ api_key='synthetic-upgrade-key'; model='qwen/qwen-max' } | ConvertTo-Json
     $saved = Invoke-RestMethod -Uri ($url + '/api/llm/providers/qwen') -Method Put -ContentType 'application/json' -Body $provider -NoProxy
+    $secondProvider = @{ api_key='synthetic-upgrade-deepseek'; model='deepseek/deepseek-chat' } | ConvertTo-Json
+    Invoke-RestMethod -Uri ($url + '/api/llm/providers/deepseek') -Method Put -ContentType 'application/json' -Body $secondProvider -NoProxy | Out-Null
+    Invoke-RestMethod -Uri ($url + '/api/llm/default') -Method Put -ContentType 'application/json' -Body '{"provider":"qwen"}' -NoProxy | Out-Null
+    Invoke-RestMethod -Uri ($url + '/api/llm/roles') -Method Put -ContentType 'application/json' -Body '{"interview":"deepseek","planner":"qwen"}' -NoProxy | Out-Null
     Stop-TestApp
     if ($BaselineOnly) { $global:LASTEXITCODE=0; return }
     Install-TestApp $CandidateInstaller
@@ -153,7 +151,9 @@ try {
     if ($restored.position.company.name -ne '升级验收示例公司') { throw '升级后数据不一致' }
     $providers = Invoke-RestMethod -Uri ($url + '/api/llm/providers') -NoProxy
     $migrated = $providers | Where-Object name -eq 'openai-chat'
-    if ($migrated.api_key_masked -ne $saved.api_key_masked -or $migrated.model -ne 'qwen-max' -or $migrated.base_url -ne 'https://dashscope.aliyuncs.com/compatible-mode/v1') { throw '升级后模型配置不一致' }
+    if (-not $migrated.is_default -or $migrated.api_key_masked -ne $saved.api_key_masked -or $migrated.model -ne 'qwen-max' -or $migrated.base_url -ne 'https://dashscope.aliyuncs.com/compatible-mode/v1') { throw '升级后默认模型配置不一致' }
+    $roles = (Invoke-RestMethod -Uri ($url + '/api/llm/roles') -NoProxy).roles
+    if ($roles.interview.provider -ne 'openai-chat' -or $roles.planner.provider -ne 'openai-chat') { throw '升级后业务角色配置不一致' }
     $history = Invoke-RestMethod -Uri ($url + '/api/applications/' + $application.id + '/stage-history') -NoProxy
     if ($history.items.Count -ne 0) { throw '升级伪造了历史阶段记录' }
     Stop-TestApp
@@ -175,7 +175,7 @@ try {
     $restoredProvider = $providers | Where-Object name -eq 'openai-chat'
     if ($restoredProvider.api_key_masked -ne $saved.api_key_masked -or $restoredProvider.model -ne $migrated.model -or $restoredProvider.base_url -ne $migrated.base_url) { throw '备份恢复后模型配置不一致' }
     Stop-TestApp
-    @{ status='passed'; installation=$true; upgrade=$true; data_preserved=$true; config_preserved=$true; backup_restore=$true; process_cleanup=$true; baseline_cluster_bootstrap="bundled initdb (v0.1.9 elevated-directory permission workaround)" } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $TestRoot 'acceptance.json') -Encoding utf8
+    @{ status='passed'; installation=$true; upgrade=$true; data_preserved=$true; config_preserved=$true; role_migration=$true; backup_restore=$true; process_cleanup=$true } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $TestRoot 'acceptance.json') -Encoding utf8
     $global:LASTEXITCODE = 0
 } finally {
     if ($desktop -and -not $desktop.HasExited) {
