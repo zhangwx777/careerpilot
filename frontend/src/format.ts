@@ -1,3 +1,9 @@
+import type { TimeMode } from "./types";
+
+export function timeLabel(mode?: TimeMode | null) {
+  return mode === "截止窗口" ? "截止" : mode === "固定时间" ? "开始" : "安排";
+}
+
 export function formatDate(value: string | null): string {
   if (!value) return "未记录";
   return new Intl.DateTimeFormat("zh-CN", {

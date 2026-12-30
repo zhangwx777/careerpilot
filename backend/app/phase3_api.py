@@ -43,7 +43,7 @@ from app.phase3_schemas import (
     TimelineStatusTransition,
     NodeStatus,
 )
-from app.timeline import alert_types, conflict_map, sync_application_stage, update_timeline_node
+from app.timeline import alert_types, conflict_candidates, conflict_map, sync_application_stage, update_timeline_node
 
 router = APIRouter(prefix="/api")
 DbSession = Annotated[Session, Depends(get_db)]
@@ -346,39 +346,6 @@ def _validate_timeline_range(
         raise HTTPException(status_code=422, detail="end 必须晚于 start")
 
 
-def _conflict_candidates(
-    db: Session, target_nodes: list[TimelineNode]
-) -> list[TimelineNode]:
-    collision_targets = [
-        node
-        for node in target_nodes
-        if node.status == "待处理"
-        and node.node_type in {"笔试", "AI面", "一面", "二面", "三面", "HR面"}
-        and node.scheduled_at is not None
-    ]
-    if not collision_targets:
-        return []
-    window_start = min(node.scheduled_at for node in collision_targets)
-    window_end = max(node.ends_at or node.scheduled_at for node in collision_targets)
-    return list(
-        db.scalars(
-            select(TimelineNode).where(
-                TimelineNode.status == "待处理",
-                TimelineNode.time_mode == "固定时间",
-                TimelineNode.node_type.in_(
-                    ["笔试", "AI面", "一面", "二面", "三面", "HR面"]
-                ),
-                TimelineNode.scheduled_at.is_not(None),
-                TimelineNode.scheduled_at <= window_end,
-                or_(
-                    TimelineNode.ends_at.is_(None),
-                    TimelineNode.ends_at >= window_start,
-                ),
-            )
-        ).all()
-    )
-
-
 def _timeline_read(
     node: TimelineNode,
     conflicts: dict[int, list[int]],
@@ -443,7 +410,7 @@ def list_timeline(
             .limit(page_size)
         ).all()
     )
-    conflicts = conflict_map(nodes, _conflict_candidates(db, nodes))
+    conflicts = conflict_map(nodes, conflict_candidates(db, nodes))
     now = datetime.now(timezone.utc)
     return TimelinePage(
         items=[_timeline_read(node, conflicts, now) for node in nodes],
@@ -492,7 +459,7 @@ def get_dashboard(db: DbSession):
             )
         ).all()
     )
-    conflicts = conflict_map(nodes, _conflict_candidates(db, nodes))
+    conflicts = conflict_map(nodes, conflict_candidates(db, nodes))
     now = datetime.now(timezone.utc)
     reads = [_timeline_read(node, conflicts, now) for node in nodes]
     visible_tasks = list(
@@ -541,6 +508,7 @@ def get_dashboard(db: DbSession):
             company_name=read.application.position.company.name,
             position_title=read.application.position.title,
             node_type=read.node_type,
+            time_mode=read.time_mode,
             status=read.status,
             scheduled_at=read.ends_at if read.time_mode == "截止窗口" else read.scheduled_at,
             alert_types=read.alert_types,
@@ -576,6 +544,8 @@ def get_dashboard(db: DbSession):
 
     return DashboardRead(
         pipeline=pipeline,
+        total_applications=total_applications,
+        stage_counts=[PipelineBucket(status=stage, count=counts.get(stage, 0)) for stage in APPLICATION_STATUS],
         feed=feed,
         recommendations=[
             DashboardRecommendation(**item.model_dump(), reason=reason(item))
@@ -610,6 +580,6 @@ def update_timeline_status(
         sync_intel_reminder_for_application(db, node.application_id)
     db.commit()
     db.refresh(node)
-    candidates = _conflict_candidates(db, [node])
+    candidates = conflict_candidates(db, [node])
     conflicts = conflict_map([node], candidates)
     return _timeline_read(node, conflicts, datetime.now(timezone.utc))

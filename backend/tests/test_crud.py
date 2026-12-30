@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import unittest
 
 from fastapi.testclient import TestClient
@@ -223,11 +224,35 @@ class CrudApiTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         counts = {item["status"]: item["count"] for item in response.json()["pipeline"]}
 
+        self.assertEqual(response.json()["total_applications"], 5)
+        stages = {item["status"]: item["count"] for item in response.json()["stage_counts"]}
+        self.assertEqual(stages["已投递"], 1)
+        self.assertEqual(sum(stages.values()), 5)
         self.assertEqual(counts["已投递"], 5)
         self.assertEqual(counts["测评"], 1)
         self.assertEqual(counts["笔试"], 1)
         self.assertEqual(counts["一面"], 1)
         self.assertEqual(counts["挂"], 1)
+
+    def test_dashboard_times_and_ledger_alerts_follow_each_application(self):
+        first, second = self.create_application(), self.create_application()
+        due = datetime.now(timezone.utc) + timedelta(hours=2)
+        self.session.add_all([
+            TimelineNode(application_id=first["id"], node_type="笔试", time_mode="截止窗口",
+                         ends_at=due, status="待处理"),
+            TimelineNode(application_id=second["id"], node_type="一面", time_mode="固定时间",
+                         scheduled_at=due, status="待处理"),
+        ])
+        self.session.commit()
+        dashboard = self.client.get("/api/dashboard").json()
+        for key in ("feed", "recommendations"):
+            modes = {item["node_type"]: item["time_mode"] for item in dashboard[key]}
+            self.assertEqual(modes, {"笔试": "截止窗口", "一面": "固定时间"})
+        page = self.client.get("/api/applications?include_alerts=true").json()
+        alerts = {item["id"]: item["alerts"] for item in page["items"]}
+        self.assertEqual(alerts[first["id"]][0]["time_mode"], "截止窗口")
+        self.assertEqual(alerts[first["id"]][0]["alert_types"], ["临期"])
+        self.assertEqual(alerts[second["id"]][0]["node_type"], "一面")
 
     def test_application_create_materializes_job_and_keeps_reapplications(self):
         payload = {

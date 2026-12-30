@@ -1,69 +1,23 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
-
+import { useLayoutEffect, useState } from "react";
 import type { Page } from "../types";
 
-interface UsePagedListOptions<T> {
-  pageSize: number;
-  load: (page: number, query: string) => Promise<Page<T>>;
-  reloadKey?: unknown;
-}
-
-export function usePagedList<T>({ pageSize, load, reloadKey }: UsePagedListOptions<T>) {
-  const loadRef = useRef(load);
-  const [data, setData] = useState<Page<T>>({ items: [], total: 0, page: 1, page_size: pageSize });
-  const [page, setPage] = useState(1);
-  const [draftQuery, setDraftQuery] = useState("");
-  const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
+export function usePagedList<T>(load: (signal: AbortSignal) => Promise<Page<T>>) {
+  const [data, setData] = useState<Page<T> | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
 
-  useEffect(() => {
-    loadRef.current = load;
-  }, [load]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setData(null);
     setError("");
-    loadRef.current(page, query)
-      .then((result) => {
-        if (!cancelled) setData(result);
-      })
+    load(signal)
+      .then((result) => { if (!signal.aborted) setData(result); })
       .catch((reason: Error) => {
-        if (!cancelled) setError(reason.message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!signal.aborted) setError(reason.message || "读取失败，请重试");
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [page, query, reloadKey, revision]);
+    return () => controller.abort();
+  }, [load, revision]);
 
-  function search(event: FormEvent) {
-    event.preventDefault();
-    setPage(1);
-    setQuery(draftQuery.trim());
-  }
-
-  function reload() {
-    setRevision((value) => value + 1);
-  }
-
-  return {
-    data,
-    page,
-    setPage,
-    draftQuery,
-    setDraftQuery,
-    setQuery,
-    query,
-    loading,
-    error,
-    setError,
-    search,
-    reload,
-    revision,
-  };
+  return { data, setData, error, reload: () => setRevision((value) => value + 1) };
 }

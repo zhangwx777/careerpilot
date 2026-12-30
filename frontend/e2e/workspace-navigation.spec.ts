@@ -82,3 +82,112 @@ test("a model ID can be tested and saved without a catalogue", async ({ page }) 
   await expect(model).toHaveAttribute("list", "provider-models");
   await expect(model).toHaveValue("gateway/custom-model");
 });
+
+test("ledger separates read failures and retries the current search", async ({ page }) => {
+  await page.goto("/applications");
+  await expect(page.locator(".ledger-row")).toHaveCount(2);
+  const search = page.getByRole("textbox", { name: "搜索投递" });
+  await search.pressSequentially("abcdefghijklmnopqrst");
+  await expect(search).toHaveValue("abcdefghijklmnopqrst");
+  await expect(page.getByText("没有匹配的投递")).toBeVisible();
+  await search.fill("");
+  await expect(page.locator(".ledger-row")).toHaveCount(2);
+  await page.route("**/api/applications?*", (route) => route.abort(), { times: 1 });
+  await search.fill("无匹配的示例");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator(".ledger-row, .ledger .empty-state")).toHaveCount(0);
+  await page.getByRole("button", { name: "按当前条件重试" }).click();
+  await expect(page.getByText("没有匹配的投递")).toBeVisible();
+  await page.route("**/api/dashboard", (route) => route.abort(), { times: 1 });
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: "重新读取总览" }).click();
+  await expect(page.locator(".dashboard-focus-link")).toBeVisible();
+});
+
+test("a stage change can be retried without replacing the focused row", async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 720 });
+  await page.goto("/applications");
+  const rows = page.locator(".ledger-row");
+  await expect(rows.nth(1)).toBeInViewport({ ratio: 1 });
+  const stage = rows.first().getByRole("combobox");
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/applications/*/status", async (route) => {
+    await pending;
+    await route.abort();
+  }, { times: 1 });
+  await stage.focus();
+  await stage.selectOption("一面");
+  await expect(stage).toHaveAttribute("aria-disabled", "true");
+  await expect(stage.locator("option:checked")).toContainText("更新为一面");
+  await expect(stage).toBeFocused();
+  release();
+  await expect(rows.first().getByRole("alert")).toBeVisible();
+  await expect(stage).toHaveValue("已投递");
+  await rows.first().getByRole("button", { name: "重试更新为一面" }).click();
+  await expect(stage).toHaveValue("一面");
+  await expect(stage).toBeFocused();
+  const history = rows.first().getByRole("button", { name: "阶段记录" });
+  await history.press("Enter");
+  await expect(rows.first().locator(".status-rail")).toBeVisible();
+  await history.press("Escape");
+  await expect(history).toHaveAttribute("aria-expanded", "false");
+});
+
+for (const width of [1080, 390]) {
+  test(`planner restores the ledger and provides a direct JD round trip at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: width === 1080 ? 720 : 844 });
+    for (let i = 0; i < 6; i++) {
+      expect((await request.post("/api/applications", {
+        data: { company_name: "示例公司" + i, position_title: "设计工程师" },
+      })).ok()).toBe(true);
+    }
+    await page.goto("/applications");
+    const link = page.locator('a[href="/planner?application_id=1"]');
+    const scroll = () => page.evaluate(() => document.querySelector(".workspace")!.scrollTop + window.scrollY);
+    await link.scrollIntoViewIfNeeded();
+    await expect.poll(scroll).toBeGreaterThan(0);
+    const previous = await scroll();
+    await link.click();
+    await expect(page.getByRole("heading", { name: "备战中心" })).toBeFocused();
+    await expect.poll(scroll).toBe(0);
+    await page.goBack();
+    await expect.poll(scroll).toBe(previous);
+    await link.click();
+    await page.getByRole("link", { name: "补充该岗位 JD" }).click();
+    await page.getByRole("textbox", { name: /JD/ }).fill("模拟岗位的要求");
+    await page.getByRole("button", { name: "保存并返回备战" }).click();
+    await expect(page.getByRole("combobox", { name: "目标投递" })).toHaveValue("1");
+    await expect(page.locator(".planner-target option:checked")).not.toContainText("缺少 JD");
+  });
+}
+
+test("long reports track the reading position, short reports omit navigation", async ({ page, request }) => {
+  const application = (await (await request.get("/api/applications")).json()).items[0];
+  let count = 1;
+  await page.route("**/api/planner-sessions/101", (route) => {
+    const points = Array.from({ length: count }, (_, index) => ({ name: "项目" + index, evidence: "示例项目经历" }));
+    return route.fulfill({ json: {
+      id: 101, application, application_id: application.id, status: "已完成", practice_snapshot: [],
+      draft_payload: {
+        summary: "摘要", strengths: points, gaps: points,
+        actions: points.map(({ name }) => ({ title: name, category: "八股", priority: 1, detail: "示例练习" })),
+      },
+    } });
+  });
+  await page.setViewportSize({ width: 1080, height: 720 });
+  await page.goto("/planner/101");
+  await expect(page.locator(".planner-summary")).toBeVisible();
+  const contents = page.getByRole("navigation", { name: "备战报告目录" });
+  await expect(contents).toBeHidden();
+  count = 10;
+  await page.reload();
+  for (const width of [1080, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await contents.getByRole("button", { name: "准备行动" }).press("Enter");
+    await expect(page.locator("#planner-actions")).toBeFocused();
+    await expect(contents.locator("[aria-current]")).toHaveText("准备行动");
+    await page.locator("#planner-insights").evaluate((element) => element.scrollIntoView());
+    await expect(contents.locator("[aria-current]")).toHaveText("优势与差距");
+  }
+});

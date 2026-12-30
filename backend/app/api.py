@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Annotated
 import time
 
@@ -39,9 +40,12 @@ from app.llm_schemas import (
     LlmRolesRead,
     LlmRolesWrite,
 )
-from app.models import Application, Company, Position
+from app.models import Application, Company, Position, PreparationTask, TimelineNode
+from app.timeline import alert_types, conflict_candidates, conflict_map
 from app.schemas import (
     ApplicationCreate,
+    ApplicationAlert,
+    ApplicationListItem,
     ApplicationPage,
     ApplicationRead,
     ApplicationStatus,
@@ -452,6 +456,7 @@ def list_applications(
     page_size: PageSize = 20,
     q: str | None = Query(default=None, max_length=200),
     application_status: ApplicationStatus | None = Query(default=None, alias="status"),
+    include_alerts: bool = False,
     company_id: int | None = Query(default=None, gt=0),
     position_id: int | None = Query(default=None, gt=0),
 ):
@@ -488,9 +493,29 @@ def list_applications(
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
-    return ApplicationPage(
-        items=list(applications), total=total, page=page, page_size=page_size
-    )
+    items = [ApplicationListItem.model_validate(application) for application in applications]
+    if include_alerts and items:
+        by_id = {item.id: item for item in items}
+        nodes = list(db.scalars(
+            select(TimelineNode).where(
+                TimelineNode.application_id.in_(by_id.keys()),
+                TimelineNode.status == "待处理",
+                ~select(PreparationTask.id).where(PreparationTask.timeline_node_id == TimelineNode.id).exists(),
+            )
+        ))
+        conflicts = conflict_map(nodes, conflict_candidates(db, nodes))
+        now = datetime.now(timezone.utc)
+        for node in nodes:
+            alerts = alert_types(node, conflicts[node.id], now)
+            at = node.ends_at if node.time_mode == "截止窗口" else node.scheduled_at
+            if alerts and at:
+                by_id[node.application_id].alerts.append(ApplicationAlert(
+                    node_id=node.id, node_type=node.node_type, time_mode=node.time_mode,
+                    at=at, alert_types=alerts,
+                ))
+        for item in items:
+            item.alerts.sort(key=lambda alert: (alert.at, alert.node_id))
+    return ApplicationPage(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.post(

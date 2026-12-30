@@ -1,6 +1,6 @@
 {
   "name": "careerpilot-desktop",
   "private": true,
-  "version": "0.1.11",
+  "version": "0.1.12",
   "main": "main.cjs"
 }

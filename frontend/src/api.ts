@@ -140,10 +140,12 @@ export const api = {
         page_size?: number;
         q?: string;
         status?: ApplicationStatus;
+        include_alerts?: boolean;
         company_id?: number;
         position_id?: number;
       } = {},
-    ) => request<Page<Application>>(`/api/applications${queryString(params)}`),
+      signal?: AbortSignal,
+    ) => request<Page<Application>>(`/api/applications${queryString(params)}`, { signal }),
     get: (id: number) => request<Application>(`/api/applications/${id}`),
     create: (input: ApplicationInput) =>
       request<Application>("/api/applications", {

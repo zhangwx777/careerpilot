@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { ArrowLeft, Briefcase, FloppyDisk } from "@phosphor-icons/react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { MomentActionButton } from "../components/MomentAction";
@@ -28,6 +28,9 @@ export function ApplicationFormPage() {
   const applicationId = id ? Number(id) : null;
   const editing = applicationId !== null;
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const fromPlanner = editing && params.get("from") === "planner";
+  const returnTo = fromPlanner ? `/planner?application_id=${applicationId}` : "/applications";
   const [draft] = useState<ApplicationDraft>(() => loadDraft(window.localStorage, applicationDraftKey, {
     companyName: "", positionTitle: "", jdText: "", status: "已投递", appliedAt: "", note: "",
   }));
@@ -92,7 +95,7 @@ export function ApplicationFormPage() {
         });
       }
       clearDraft(window.localStorage, applicationDraftKey);
-      navigate("/applications");
+      navigate(returnTo, { replace: fromPlanner });
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "保存失败");
     } finally {
@@ -113,9 +116,9 @@ export function ApplicationFormPage() {
           <h1>{editing ? "编辑投递" : "新增投递"}</h1>
           <p>{editing ? "修正岗位、投递时间或备注。" : "记录一条投递及其当前进度。"}</p>
         </div>
-        <Link className="button ghost" to="/applications">
+        <Link className="button ghost" to={returnTo}>
           <ArrowLeft size={17} aria-hidden="true" />
-          返回台账
+          {fromPlanner ? "返回备战中心" : "返回台账"}
         </Link>
       </div>
 
@@ -134,8 +137,8 @@ export function ApplicationFormPage() {
           </label>
 
           <label className="field-block">
-            <span>JD（可选）</span>
-            <textarea rows={6} value={jdText} onChange={(event) => setJdText(event.target.value)} placeholder="刚看到岗位时可直接粘贴；以后也能补充。" />
+            <span>JD（记录投递可选，备战分析必填）</span>
+            <textarea autoFocus={fromPlanner} rows={6} value={jdText} onChange={(event) => setJdText(event.target.value)} placeholder="刚看到岗位时可直接粘贴；以后也能补充。" />
           </label>
 
           <label className="field-block">
@@ -171,12 +174,12 @@ export function ApplicationFormPage() {
           </label>
 
           <div className="form-actions">
-            <Link className="button ghost" to="/applications">
+            <Link className="button ghost" to={returnTo}>
               取消
             </Link>
             <MomentActionButton disabled={saving} type="submit">
               <FloppyDisk size={17} weight="bold" aria-hidden="true" />
-              {saving ? "正在保存…" : "保存投递"}
+              {saving ? "正在保存…" : fromPlanner ? "保存并返回备战" : "保存投递"}
             </MomentActionButton>
           </div>
         </form>

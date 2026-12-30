@@ -88,6 +88,8 @@ export interface PipelineBucket {
 
 export interface Dashboard {
   pipeline: PipelineBucket[];
+  total_applications?: number;
+  stage_counts?: PipelineBucket[];
   feed: DashboardFeedItem[];
   recommendations: DashboardRecommendation[];
 }
@@ -109,6 +111,7 @@ export interface DashboardFeedItem {
   category: PreparationCategory | null;
   priority: number | null;
   node_type: string | null;
+  time_mode?: TimeMode | null;
   status: string;
   scheduled_at: string | null;
   alert_types: string[];
@@ -149,6 +152,7 @@ export interface PositionSummary {
 }
 
 export interface Application {
+  alerts?: { node_id: number; node_type: string; time_mode: TimeMode; at: string; alert_types: TimelineAlert[] }[];
   id: number;
   position_id: number;
   status: ApplicationStatus;

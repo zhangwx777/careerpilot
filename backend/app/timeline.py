@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import APPLICATION_STATUS, Application, TimelineNode
@@ -56,6 +56,37 @@ def nodes_conflict(left: TimelineNode, right: TimelineNode) -> bool:
     if left.ends_at is None:
         return right.scheduled_at <= left.scheduled_at < right.ends_at
     return left.scheduled_at <= right.scheduled_at < left.ends_at
+
+
+def conflict_candidates(
+    db: Session, target_nodes: list[TimelineNode]
+) -> list[TimelineNode]:
+    collision_targets = [
+        node
+        for node in target_nodes
+        if node.status == "待处理"
+        and node.node_type in COLLISION_NODE_TYPES
+        and node.scheduled_at is not None
+    ]
+    if not collision_targets:
+        return []
+    window_start = min(node.scheduled_at for node in collision_targets)
+    window_end = max(node.ends_at or node.scheduled_at for node in collision_targets)
+    return list(
+        db.scalars(
+            select(TimelineNode).where(
+                TimelineNode.status == "待处理",
+                TimelineNode.time_mode == "固定时间",
+                TimelineNode.node_type.in_(COLLISION_NODE_TYPES),
+                TimelineNode.scheduled_at.is_not(None),
+                TimelineNode.scheduled_at <= window_end,
+                or_(
+                    TimelineNode.ends_at.is_(None),
+                    TimelineNode.ends_at >= window_start,
+                ),
+            )
+        ).all()
+    )
 
 
 def conflict_map(

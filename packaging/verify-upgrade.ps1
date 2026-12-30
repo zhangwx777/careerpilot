@@ -122,12 +122,12 @@ try {
     $url = Start-TestApp
     $seed = @{ company_name='升级验收示例公司'; position_title='合成测试岗位'; jd_text='synthetic JD only'; status='已投递' } | ConvertTo-Json
     $application = Invoke-RestMethod -Uri ($url + '/api/applications') -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($seed)) -NoProxy
-    $provider = @{ api_key='synthetic-upgrade-key'; model='qwen/qwen-max' } | ConvertTo-Json
-    $saved = Invoke-RestMethod -Uri ($url + '/api/llm/providers/qwen') -Method Put -ContentType 'application/json' -Body $provider -NoProxy
-    $secondProvider = @{ api_key='synthetic-upgrade-deepseek'; model='deepseek/deepseek-chat' } | ConvertTo-Json
-    Invoke-RestMethod -Uri ($url + '/api/llm/providers/deepseek') -Method Put -ContentType 'application/json' -Body $secondProvider -NoProxy | Out-Null
-    Invoke-RestMethod -Uri ($url + '/api/llm/default') -Method Put -ContentType 'application/json' -Body '{"provider":"qwen"}' -NoProxy | Out-Null
-    Invoke-RestMethod -Uri ($url + '/api/llm/roles') -Method Put -ContentType 'application/json' -Body '{"interview":"deepseek","planner":"qwen"}' -NoProxy | Out-Null
+    $provider = @{ api_key='synthetic-upgrade-key'; model='qwen-max'; base_url='https://dashscope.aliyuncs.com/compatible-mode/v1' } | ConvertTo-Json
+    $saved = Invoke-RestMethod -Uri ($url + '/api/llm/providers/openai-chat') -Method Put -ContentType 'application/json' -Body $provider -NoProxy
+    $secondProvider = @{ api_key='synthetic-upgrade-responses'; model='synthetic-response-model' } | ConvertTo-Json
+    Invoke-RestMethod -Uri ($url + '/api/llm/providers/openai-responses') -Method Put -ContentType 'application/json' -Body $secondProvider -NoProxy | Out-Null
+    Invoke-RestMethod -Uri ($url + '/api/llm/default') -Method Put -ContentType 'application/json' -Body '{"provider":"openai-chat"}' -NoProxy | Out-Null
+    Invoke-RestMethod -Uri ($url + '/api/llm/roles') -Method Put -ContentType 'application/json' -Body '{"interview":"openai-responses","planner":"openai-chat"}' -NoProxy | Out-Null
     Stop-TestApp
     if ($BaselineOnly) { $global:LASTEXITCODE=0; return }
     Install-TestApp $CandidateInstaller
@@ -153,7 +153,7 @@ try {
     $migrated = $providers | Where-Object name -eq 'openai-chat'
     if (-not $migrated.is_default -or $migrated.api_key_masked -ne $saved.api_key_masked -or $migrated.model -ne 'qwen-max' -or $migrated.base_url -ne 'https://dashscope.aliyuncs.com/compatible-mode/v1') { throw '升级后默认模型配置不一致' }
     $roles = (Invoke-RestMethod -Uri ($url + '/api/llm/roles') -NoProxy).roles
-    if ($roles.interview.provider -ne 'openai-chat' -or $roles.planner.provider -ne 'openai-chat') { throw '升级后业务角色配置不一致' }
+    if ($roles.interview.provider -ne 'openai-responses' -or $roles.planner.provider -ne 'openai-chat') { throw '升级后业务角色配置不一致' }
     $history = Invoke-RestMethod -Uri ($url + '/api/applications/' + $application.id + '/stage-history') -NoProxy
     if ($history.items.Count -ne 0) { throw '升级伪造了历史阶段记录' }
     Stop-TestApp
@@ -175,7 +175,7 @@ try {
     $restoredProvider = $providers | Where-Object name -eq 'openai-chat'
     if ($restoredProvider.api_key_masked -ne $saved.api_key_masked -or $restoredProvider.model -ne $migrated.model -or $restoredProvider.base_url -ne $migrated.base_url) { throw '备份恢复后模型配置不一致' }
     Stop-TestApp
-    @{ status='passed'; installation=$true; upgrade=$true; data_preserved=$true; config_preserved=$true; role_migration=$true; backup_restore=$true; process_cleanup=$true } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $TestRoot 'acceptance.json') -Encoding utf8
+    @{ status='passed'; installation=$true; upgrade=$true; data_preserved=$true; config_preserved=$true; roles_preserved=$true; backup_restore=$true; process_cleanup=$true } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $TestRoot 'acceptance.json') -Encoding utf8
     $global:LASTEXITCODE = 0
 } finally {
     if ($desktop -and -not $desktop.HasExited) {

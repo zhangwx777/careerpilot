@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { MomentActionLink } from "../components/MomentAction";
 import { compareDashboardFeed } from "../dashboardFeed";
-import { formatDateTime } from "../format";
+import { formatDateTime, timeLabel } from "../format";
 import type { Dashboard, DashboardFeedItem } from "../types";
 
 function priorityLabel(priority: number | null): string {
@@ -18,28 +18,44 @@ export function DashboardPage() {
   const [error, setError] = useState("");
   const [removingTaskId, setRemovingTaskId] = useState<number | null>(null);
 
+  const [revision, setRevision] = useState(0);
+  const [loadError, setLoadError] = useState("");
+
+  function refresh() {
+    setRevision((value) => value + 1);
+  }
+
+  useEffect(() => {
+    window.addEventListener("preparation-task-updated", refresh);
+    window.addEventListener("preparation-plan-updated", refresh);
+    return () => {
+      window.removeEventListener("preparation-task-updated", refresh);
+      window.removeEventListener("preparation-plan-updated", refresh);
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    const refresh = () => {
-      setLoading(true);
-      api.dashboard.get()
-        .then((result) => { if (!cancelled) setData(result); })
-        .catch((reason: Error) => { if (!cancelled) setError(reason.message); })
-        .finally(() => { if (!cancelled) setLoading(false); });
-    };
-    refresh();
-    const onTaskUpdate = () => refresh();
-    window.addEventListener("preparation-task-updated", onTaskUpdate);
-    window.addEventListener("preparation-plan-updated", onTaskUpdate);
-    return () => { cancelled = true; window.removeEventListener("preparation-task-updated", onTaskUpdate); window.removeEventListener("preparation-plan-updated", onTaskUpdate); };
-  }, []);
+    setLoading(true);
+    setLoadError("");
+    api.dashboard.get()
+      .then((result) => { if (!cancelled) setData(result); })
+      .catch((reason: Error) => { if (!cancelled) setLoadError(reason.message); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [revision]);
 
   const pipeline = data?.pipeline ?? [];
   const feed = data?.feed ?? [];
   const preparationFeed = feed.filter((item) => item.kind === "preparation");
   const timelineFeed = feed.filter((item) => item.kind === "timeline");
-  const totalApplications = pipeline.find((bucket) => bucket.status === "已投递")?.count ?? 0;
-  const activePipeline = pipeline.filter((bucket) => bucket.count > 0);
+  const totalApplications = data?.total_applications ?? pipeline.find((bucket) => bucket.status === "已投递")?.count ?? 0;
+  // Older responses include every stage in the applied bucket.
+  const stages = data?.stage_counts ?? pipeline.map((bucket) => bucket.status !== "已投递" ? bucket : {
+    ...bucket,
+    count: Math.max(0, totalApplications - pipeline.reduce((sum, item) => sum + (item.status === "已投递" ? 0 : item.count), 0)),
+  });
+  const activePipeline = stages.filter((bucket) => bucket.count > 0);
   const maxCount = activePipeline.reduce((max, bucket) => Math.max(max, bucket.count), 0);
   const attentionCount = timelineFeed.filter((item) => item.alert_types.length > 0).length;
   const nextFeed = [...feed].sort(compareDashboardFeed);
@@ -82,6 +98,8 @@ export function DashboardPage() {
         <div className="panel loading-state" aria-label="正在读取总览数据">
           <span className="skeleton" /><span className="skeleton" /><span className="skeleton" />
         </div>
+      ) : loadError ? (
+        <div className="notice error" role="alert">{loadError} <button className="button ghost compact-button" onClick={refresh}>重新读取总览</button></div>
       ) : data && (
         <div className="dashboard-overview-grid">
           <section className="dashboard-focus" aria-labelledby="dashboard-priority">
@@ -95,7 +113,7 @@ export function DashboardPage() {
                 </div>
                 <div className="dashboard-focus-actions">
                   <dl className="dashboard-focus-schedule">
-                    <dt><CalendarDots size={15} weight="duotone" aria-hidden="true" />安排时间</dt>
+                    <dt><CalendarDots size={15} weight="duotone" aria-hidden="true" />{primaryRecommendation.scheduled_at ? timeLabel(primaryRecommendation.time_mode) : "安排时间"}</dt>
                     <dd>{primaryRecommendation.scheduled_at
                       ? <time dateTime={primaryRecommendation.scheduled_at}>{formatDateTime(primaryRecommendation.scheduled_at)}</time>
                       : "未安排时间"}</dd>
@@ -103,6 +121,15 @@ export function DashboardPage() {
                   <MomentActionLink className="dashboard-focus-link" to={feedLink(primaryRecommendation)}>
                     {primaryRecommendation.kind === "preparation" ? "进入练习" : "查看节点"} <ArrowRight size={16} aria-hidden="true" />
                   </MomentActionLink>
+                </div>
+              </div>
+            ) : !totalApplications ? (
+              <div className="dashboard-focus-main">
+                <h3>记录第一条投递</h3>
+                <p>填入公司和岗位，或从招聘通知开始。</p>
+                <div className="dashboard-focus-actions">
+                  <Link className="button primary" to="/applications/new">新增首条投递</Link>
+                  <Link className="dashboard-card-link" to="/smart-entry">录入通知 <ArrowRight size={16} aria-hidden="true" /></Link>
                 </div>
               </div>
             ) : (
@@ -140,7 +167,7 @@ export function DashboardPage() {
                   return (
                     <li key={item.id}>
                       <Link to={feedLink(item)}>
-                        <time dateTime={item.scheduled_at ?? undefined} aria-label={dateTime}>{date}<small>{time}</small></time>
+                        <time dateTime={item.scheduled_at ?? undefined} aria-label={timeLabel(item.time_mode) + dateTime}>{date}<small>{timeLabel(item.time_mode)} {time}</small></time>
                         <span><strong>{item.title}</strong><small>{item.company_name}</small></span>
                         <CaretRight size={16} aria-hidden="true" />
                       </Link>
@@ -183,7 +210,7 @@ export function DashboardPage() {
           <section className="dashboard-next-card" aria-labelledby="dashboard-queue">
             <div className="dashboard-section-heading">
               <div><h2 id="dashboard-queue">全部待办</h2><p>{nextFeed.length ? nextFeed.length + " 项待处理事项" : "当前没有待处理事项"}</p></div>
-              <Link className="dashboard-card-link" to="/planner">管理学习计划 <CaretRight size={14} aria-hidden="true" /></Link>
+              {totalApplications > 0 && <Link className="dashboard-card-link" to="/planner">管理学习计划 <CaretRight size={14} aria-hidden="true" /></Link>}
             </div>
             {nextFeed.length ? (
               <div className="dashboard-feed-list">
@@ -203,7 +230,7 @@ export function DashboardPage() {
                         </div>
                       </div>
                       <div className="dashboard-feed-meta">
-                        {item.scheduled_at ? <time dateTime={item.scheduled_at}>{formatDateTime(item.scheduled_at)}</time> : <span>未安排时间</span>}
+                        {item.scheduled_at ? <time dateTime={item.scheduled_at}>{timeLabel(item.time_mode)} {formatDateTime(item.scheduled_at)}</time> : <span>未安排时间</span>}
                         <div className="dashboard-feed-status">
                           {isPractice
                             ? <><span>待练习</span><span className={"priority-chip priority-" + (item.priority ?? 3)}>{priorityLabel(item.priority)}</span></>
@@ -221,8 +248,10 @@ export function DashboardPage() {
             ) : (
               <div className="empty-state dashboard-empty">
                 <CalendarDots size={28} weight="duotone" aria-hidden="true" />
-                <span>先在备战中心选择行动，或确认招聘通知以生成求职节点。</span>
-                <Link className="dashboard-card-link" to="/planner">去备战中心 <CaretRight size={14} aria-hidden="true" /></Link>
+                {totalApplications ? <>
+                  <span>先在备战中心选择行动，或确认招聘通知以生成求职节点。</span>
+                  <Link className="dashboard-card-link" to="/planner">去备战中心 <CaretRight size={14} aria-hidden="true" /></Link>
+                </> : <span>确认招聘通知后，笔试和面试安排会出现在这里。</span>}
               </div>
             )}
           </section>

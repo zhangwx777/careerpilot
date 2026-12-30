@@ -1,6 +1,6 @@
 import { ClockCounterClockwise, FileText, Sparkle, Trash, UploadSimple } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api";
 import { allPages } from "../requests";
@@ -31,8 +31,64 @@ function isReport(value: PlannerSession["draft_payload"]): value is PlannerRepor
   return Boolean(value && "actions" in value);
 }
 
+const chapters = [
+  ["planner-summary", "岗位结论"],
+  ["planner-insights", "优势与差距"],
+  ["planner-actions", "准备行动"],
+] as const;
+
+function ReportContents() {
+  const navRef = useRef<HTMLElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [active, setActive] = useState(0);
+
+  useLayoutEffect(() => {
+    const nav = navRef.current!;
+    const report = nav.parentElement!;
+    const workspace = nav.closest(".workspace")!;
+    const sections = chapters.map(([id]) => document.getElementById(id)!);
+    const sync = () => {
+      const line = nav.getBoundingClientRect().bottom + 24;
+      const index = sections.filter((section) => section.getBoundingClientRect().top <= line).length - 1;
+      const end = report.getBoundingClientRect().bottom <= window.innerHeight;
+      setActive(end ? sections.length - 1 : Math.max(0, index));
+    };
+    const measure = () => {
+      setVisible(report.offsetHeight - nav.offsetHeight > window.innerHeight * 1.5);
+      sync();
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(report);
+    observer.observe(nav);
+    workspace.addEventListener("scroll", sync);
+    window.addEventListener("scroll", sync);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      observer.disconnect();
+      workspace.removeEventListener("scroll", sync);
+      window.removeEventListener("scroll", sync);
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  return (
+    <nav className="report-contents" ref={navRef} hidden={!visible} aria-label="备战报告目录">
+      {chapters.map(([id, title], index) => (
+        <button type="button" key={id} aria-current={active === index ? "location" : undefined}
+          onClick={() => {
+            const target = document.getElementById(id)!;
+            target.focus({ preventScroll: true });
+            target.scrollIntoView({ block: "start" });
+          }}>{title}</button>
+      ))}
+    </nav>
+  );
+}
+
 export function PlannerPage() {
   const { id } = useParams();
+  const { hash } = useLocation();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requested = Number(params.get("application_id"));
@@ -57,6 +113,8 @@ export function PlannerPage() {
   const captureRequest = useRequestScope(`${sessionId}:${applicationContext}:${applicationId}`);
   useEffect(() => { setLoading(false); setUploading(false); setError(""); }, [sessionId, applicationId]);
   const [selectedActionIndexes, setSelectedActionIndexes] = useState<number[]>([]);
+  const targetApplication = applications.find((item) => item.id === applicationId);
+  const missingJD = targetApplication && !targetApplication.position.jd_text?.trim();
   const previousPosition = session?.position_id_snapshot != null && session.position_id_snapshot !== session.application.position.id;
 
   useEffect(() => {
@@ -125,9 +183,13 @@ export function PlannerPage() {
   }, [session?.application_id, session?.status, sessionId]);
 
   useEffect(() => {
-    const target = window.location.hash ? document.getElementById(window.location.hash.slice(1)) : null;
-    if (target) window.requestAnimationFrame(() => target.scrollIntoView({ behavior: "smooth", block: "center" }));
-  }, [sessionTasks.length]);
+    const target = hash ? document.getElementById(hash.slice(1)) : null;
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    }
+  }, [hash, sessionId, sessionTasks.length]);
 
   usePolling({
     resourceKey: sessionId,
@@ -316,8 +378,10 @@ export function PlannerPage() {
                   ))}
                 </select>
               </label>
-              <p className="field-help">已按当前设置自动选择分析模型。</p>
-              <button className="button primary" type="button" disabled={loading || uploading} onClick={generate}>
+              {missingJD ? (
+                <p className="field-help" role="status">备战分析需要岗位 JD。<Link to={`/applications/${applicationId}/edit?from=planner`}>补充该岗位 JD</Link></p>
+              ) : <p className="field-help">已按当前设置自动选择分析模型。</p>}
+              <button className="button primary" type="button" disabled={loading || uploading || missingJD} onClick={generate}>
                 <Sparkle size={18} />
                 {loading ? "正在分析…" : "开始备战分析"}
               </button>
@@ -370,7 +434,8 @@ export function PlannerPage() {
           <PracticeFeedbackSources items={session.practice_snapshot} />
           {report && (
             <>
-              <section className="planner-summary">
+              {report.actions.length > 0 && report.strengths.length + report.gaps.length > 0 && <ReportContents />}
+              <section id="planner-summary" tabIndex={-1} className="planner-summary">
                 <span className="eyebrow">岗位结论</span>
                 <p>{report.summary ?? "暂无总结"}</p>
                 <div className="planner-summary-stats">
@@ -379,7 +444,7 @@ export function PlannerPage() {
                   <span><strong>{sessionTasks.length}</strong> 项已加入计划</span>
                 </div>
               </section>
-              <div className="planner-report-grid">
+              <div id="planner-insights" tabIndex={-1} className="planner-report-grid">
                 <section className="planner-insight-group planner-insight-strengths">
                   <div className="planner-insight-heading"><div><span>与岗位要求相符</span><h3>已有优势</h3></div><strong>{report.strengths.length} 项</strong></div>
                   {report.strengths.length ? report.strengths.map((item) => (
@@ -399,7 +464,7 @@ export function PlannerPage() {
                   )) : <p className="quiet-empty">暂无明确差距。</p>}
                 </section>
               </div>
-              <section className="planner-actions">
+              <section id="planner-actions" tabIndex={-1} className="planner-actions">
                 <div className="planner-actions-heading">
                   <div><h3>候选准备行动</h3><p className="section-help">先选你这轮真正要准备的内容，再加入学习计划。</p></div>
                   {session.status === "已完成" && <button className="button primary compact-button" type="button" disabled={!selectedActionIndexes.length} onClick={() => void materializeActions()}>加入学习计划（{selectedActionIndexes.length}）</button>}

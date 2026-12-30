@@ -57,18 +57,13 @@ export function ProgressCheck({ onApplied }: { onApplied: () => void }) {
 }
 
 export function StageHistory({ applicationId }: { applicationId: number }) {
-  const [open, setOpen] = useState(false);
   const [items, setItems] = useState<StageChange[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     setItems(null); setError("");
     api.applications.stageHistory(applicationId).then((result) => { if (!cancelled) setItems(result.items); }).catch((reason: Error) => { if (!cancelled) setError(reason.message); });
     return () => { cancelled = true; };
-  }, [applicationId, open]);
-  return <div className="stage-history">
-    <button type="button" className="button ghost compact-button" aria-expanded={open} onClick={() => setOpen(!open)}>阶段记录</button>
-    {open && <div>{error ? <p role="alert">{error}</p> : items === null ? <p role="status">正在读取阶段记录…</p> : !items.length ? <p>暂无阶段变更记录；历史变更来源不作推断。</p> : <ol>{items.map((item) => <li key={item.id}><strong>{item.from_status} → {item.to_status}</strong><span>{item.source} · {formatDateTime(item.created_at)}{item.timeline_node_id != null && ` · 节点 #${item.timeline_node_id}`}</span></li>)}</ol>}</div>}
-  </div>;
+  }, [applicationId]);
+  return <div className="stage-history">{error ? <p role="alert">{error}</p> : items === null ? <p role="status">正在读取阶段记录…</p> : !items.length ? <p>暂无阶段变更记录；历史变更来源不作推断。</p> : <ol>{items.map((item) => <li key={item.id}><strong>{item.from_status} → {item.to_status}</strong><span>{item.source} · {formatDateTime(item.created_at)}{item.timeline_node_id != null && ` · 节点 #${item.timeline_node_id}`}</span></li>)}</ol>}</div>;
 }

@@ -11,7 +11,7 @@ import {
   SlidersHorizontal,
 } from "@phosphor-icons/react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigationType } from "react-router-dom";
 
 import { loadDraft } from "../drafts";
 import { UpdateBadge } from "./UpdateBadge";
@@ -35,7 +35,58 @@ const wallpaperModes = ["prominent", "standard", "subtle"];
 export function Layout() {
   const desktopNavRef = useRef<HTMLElement>(null);
   const mobileNavRef = useRef<HTMLElement>(null);
-  const { pathname } = useLocation();
+  const { pathname, key, hash, search } = useLocation();
+  const navigation = useNavigationType();
+  const mainRef = useRef<HTMLElement>(null);
+  const positions = useRef(new Map<string, number>());
+  const previousPath = useRef(pathname);
+
+  useLayoutEffect(() => {
+    const main = mainRef.current!;
+    const workspace = main.parentElement!;
+    const scroller = () => window.matchMedia("(max-width: 760px)").matches
+      ? document.documentElement : workspace;
+    const save = () => positions.current.set(key, scroller().scrollTop);
+    const changed = previousPath.current !== pathname;
+    previousPath.current = pathname;
+    const top = navigation === "POP" ? positions.current.get(key) : undefined;
+    const anchored = hash || (pathname === "/timeline" && new URLSearchParams(search).has("focus"));
+    let observer: ResizeObserver | undefined;
+    if (!anchored && top !== undefined) {
+      // A returning list may still be displaying its loading skeleton.
+      const restore = () => {
+        const root = scroller();
+        root.scrollTop = top;
+        if (Math.abs(root.scrollTop - top) < 1) observer?.disconnect();
+      };
+      observer = new ResizeObserver(restore);
+      observer.observe(main);
+      restore();
+      main.focus({ preventScroll: true });
+    } else if (changed) {
+      scroller().scrollTop = 0;
+      const heading = main.querySelector("h1");
+      if (heading) heading.tabIndex = -1;
+      (heading ?? main).focus({ preventScroll: true });
+    }
+    const stopRestoring = () => observer?.disconnect();
+    const timeout = observer && window.setTimeout(stopRestoring, 3000);
+    workspace.addEventListener("wheel", stopRestoring);
+    workspace.addEventListener("touchstart", stopRestoring);
+    workspace.addEventListener("keydown", stopRestoring);
+    workspace.addEventListener("scroll", save);
+    window.addEventListener("scroll", save);
+    return () => {
+      window.clearTimeout(timeout);
+      observer?.disconnect();
+      workspace.removeEventListener("wheel", stopRestoring);
+      workspace.removeEventListener("touchstart", stopRestoring);
+      workspace.removeEventListener("keydown", stopRestoring);
+      workspace.removeEventListener("scroll", save);
+      window.removeEventListener("scroll", save);
+    };
+  }, [key, pathname, hash, search, navigation]);
+
   // Honor choices saved when the workspace exposed appearance controls.
   const [appearance] = useState(() => {
     const saved = loadDraft(window.localStorage, appearanceKey, defaultAppearance);
@@ -135,7 +186,7 @@ export function Layout() {
           </nav>
           <span className="mobile-nav-hint"><ArrowsLeftRight size={13} aria-hidden="true" />左右滑动查看更多</span>
         </header>
-        <main className="page-container">
+        <main className="page-container" ref={mainRef} tabIndex={-1}>
           <Outlet />
         </main>
       </div>

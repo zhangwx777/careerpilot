@@ -50,6 +50,7 @@ interface TimelineItemProps {
 function TimelineItem({ node, focused, updatingId, onStatusChange }: TimelineItemProps) {
   return (
     <article
+      tabIndex={-1}
       id={`timeline-node-${node.id}`}
       className={`timeline-item is-${node.status}${focused ? " is-focused" : ""}`}
     >
@@ -63,8 +64,8 @@ function TimelineItem({ node, focused, updatingId, onStatusChange }: TimelineIte
           {node.status !== "待处理" && <span className={`timeline-state is-${node.status}`}>{node.status === "已完成" ? "✓ 已完成" : node.status}</span>}
           {node.alert_types.map((alert) => <span key={alert}>{alertLabel(alert)}</span>)}
         </div>
-        <strong>{node.title || node.application.position.company.name}</strong>
-        <span>{node.application.position.title} · {node.source ?? "来源未记录"}</span>
+        {node.title && <strong>{node.title}</strong>}
+        <span>{node.application.position.company.name} · {node.application.position.title} · {node.source ?? "来源未记录"}</span>
         {node.detail && <span>{node.detail}</span>}
         {node.conflict_node_ids.length > 0 && (
           <small>与节点 #{node.conflict_node_ids.join("、#")} 时间冲突</small>
@@ -73,6 +74,7 @@ function TimelineItem({ node, focused, updatingId, onStatusChange }: TimelineIte
       <label className="timeline-status-control">
         <span className="sr-only">更新节点状态</span>
         <select
+          aria-label={`更新节点状态：${node.application.position.company.name} · ${node.application.position.title} · ${node.title || node.node_type} · ${formatDateTime(timelineDate(node))}`}
           value={node.status}
           disabled={updatingId === node.id}
           onChange={(event) => onStatusChange(node, event.target.value as NodeStatus)}
@@ -183,10 +185,9 @@ export function TimelinePage() {
 
   useEffect(() => {
     if (!focusId || loading) return;
-    document.getElementById(`timeline-node-${focusId}`)?.scrollIntoView({
-      behavior: "smooth",
-      block: "center",
-    });
+    const target = document.getElementById(`timeline-node-${focusId}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
   }, [focusId, loading, view]);
 
   const nodesByDay = useMemo(() => {

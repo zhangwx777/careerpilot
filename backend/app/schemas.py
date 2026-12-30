@@ -136,8 +136,20 @@ class ApplicationRead(BaseModel):
     position: PositionSummary
 
 
+class ApplicationAlert(BaseModel):
+    node_id: int
+    node_type: str
+    time_mode: str
+    at: datetime
+    alert_types: list[str]
+
+
+class ApplicationListItem(ApplicationRead):
+    alerts: list[ApplicationAlert] = Field(default_factory=list)
+
+
 class ApplicationPage(BaseModel):
-    items: list[ApplicationRead]
+    items: list[ApplicationListItem]
     total: int
     page: int
     page_size: int

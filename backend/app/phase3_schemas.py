@@ -128,6 +128,7 @@ class DashboardFeedItem(BaseModel):
     category: Literal["八股", "简历内容"] | None = None
     priority: int | None = Field(default=None, ge=1, le=3)
     node_type: str | None = None
+    time_mode: TimeMode | None = None
     status: str
     scheduled_at: datetime | None = None
     alert_types: list[TimelineAlert] = Field(default_factory=list)
@@ -143,6 +144,8 @@ class DashboardRecommendation(DashboardFeedItem):
 
 
 class DashboardRead(BaseModel):
-    pipeline: list[PipelineBucket]
+    pipeline: list[PipelineBucket]  # Legacy: 已投递 includes every application.
+    total_applications: int
+    stage_counts: list[PipelineBucket]
     feed: list[DashboardFeedItem]
     recommendations: list[DashboardRecommendation] = Field(default_factory=list)
